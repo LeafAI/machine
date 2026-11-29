@@ -1,7 +1,7 @@
 GO ?= go
 VERSION ?= 0.1.0
 
-.PHONY: all build test deb pkg clean
+.PHONY: all build test deb pkg clean package-version
 all: build
 
 build:
@@ -16,6 +16,9 @@ deb:
 
 pkg:
 	GO="$(GO)" VERSION="$(VERSION)" sh packaging/build.sh pkg
+
+package-version:
+	@printf '%s\n' '$(VERSION)'
 
 clean:
 	rm -rf dist

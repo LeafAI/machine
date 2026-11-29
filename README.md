@@ -19,6 +19,23 @@ The packages contain a native amd64 or arm64 executable (no Go installation
 is required on the target). Override the default package version with
 `VERSION=1.2.3`. Build outputs are in `dist/`.
 
+### Nightly downloads
+
+The [Nightly release](https://github.com/LeafAI/machine/releases/tag/nightly)
+is rebuilt daily at 02:23 UTC from `main` and can also be triggered manually
+from Actions. It contains these stable download filenames:
+
+- `machine-linux-amd64.deb`, `machine-linux-arm64.deb`
+- `machine-darwin-amd64.pkg`, `machine-darwin-arm64.pkg`
+- `SHA256SUMS` (verify after downloading)
+
+Only one rolling `nightly` tag and prerelease is maintained; a successful
+run moves the tag to the built commit and replaces the existing assets.
+Stable releases are unaffected. All four native builds and package
+smoke tests must pass before publishing. Nightly packages are unsigned.
+Internal package versions include the workflow run number, so subsequent
+nightlies can be distinguished even though their download names are fixed.
+
 ### Debian / Ubuntu (systemd)
 
 ```sh
