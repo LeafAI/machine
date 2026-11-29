@@ -47,9 +47,8 @@ sudo loginctl enable-linger "$USER"
 ```
 
 Use `systemctl --user restart machine.service` after startup configuration
-changes. Upgrades through sudo try to restart an already running service
-for the invoking user without re-enabling disabled services. Restart
-other accounts' active services manually if applicable.
+changes. Upgrades try to restart running user services without re-enabling disabled
+services or starting inactive ones.
 
 Disable before uninstalling (particularly for accounts without a running
 user manager), then remove the package:
@@ -107,7 +106,8 @@ enabled. Existing configuration is never overwritten or removed. Read
 the key privately from this file and configure your MCP client to use
 `http://127.0.0.1:6666/mcp` with the Bearer token. Enable only the
 trusted account that should expose its shell; multiple users on the same
-host need distinct loopback ports. The service environment is not an
+host need distinct loopback ports. Stop any manually started machine
+instance before enabling the service on the same port. The service environment is not an
 interactive login shell; use `additional_paths` in the configuration to
 add paths and keep tunnel credentials in the private configuration rather
 than relying on interactive shell environment variables.

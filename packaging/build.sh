@@ -51,7 +51,8 @@ Version: $version
 Section: utils
 Priority: optional
 Architecture: $arch
-Maintainer: LeafAI <https://github.com/LeafAI/machine>
+Maintainer: LeafAI <13597105+cloorc@users.noreply.github.com>
+Homepage: https://github.com/LeafAI/machine
 Depends: systemd, openssl, ca-certificates
 Description: Authenticated shell MCP server
  Local MCP server running under an unprivileged user account.
