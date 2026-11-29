@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+[ "${1:-}" = remove ] || exit 0
+
+# Stop the unit in running user managers before removing its executable.
+# Offline users can remove their enablement link before uninstalling.
+for bus in /run/user/*/bus; do
+    [ -S "$bus" ] || continue
+    runtime=${bus%/bus}
+    uid=${runtime##*/}
+    [ "$uid" != 0 ] || continue
+    entry=$(getent passwd "$uid") || continue
+    user=$(printf '%s\n' "$entry" | cut -d: -f1)
+    home=$(printf '%s\n' "$entry" | cut -d: -f6)
+    runuser -u "$user" -- env -i HOME="$home" USER="$user" LOGNAME="$user" \
+        PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$runtime" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" \
+        /usr/bin/systemctl --user disable --now machine.service ||
+        echo "Could not stop machine for $user; stop it manually." >&2
+done
+exit 0

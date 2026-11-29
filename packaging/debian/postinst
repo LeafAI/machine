@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+[ "${1:-}" = configure ] || exit 0
+
+# The package manager is root; only activate for an explicitly identifiable
+# invoking user. Never guess an account on a multi-user/headless machine.
+user=${SUDO_USER:-}
+if [ -z "$user" ] || [ "$user" = root ]; then
+    echo "machine installed. As your non-root user, run: machine-service enable"
+    exit 0
+fi
+entry=$(getent passwd "$user") || exit 0
+uid=$(printf '%s\n' "$entry" | cut -d: -f3)
+home=$(printf '%s\n' "$entry" | cut -d: -f6)
+[ "$uid" -ne 0 ] || exit 0
+
+as_user() {
+    runuser -u "$user" -- env -i HOME="$home" USER="$user" LOGNAME="$user" \
+        PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"
+}
+
+if [ -z "${2:-}" ]; then
+    as_user /usr/bin/machine-service enable ||
+        echo "Could not activate machine; run machine-service enable as $user." >&2
+else
+    # Do not re-enable a service that the user deliberately disabled.
+    if [ -S "/run/user/$uid/bus" ]; then
+        if as_user /usr/bin/systemctl --user daemon-reload; then
+            as_user /usr/bin/systemctl --user try-restart machine.service ||
+                echo "Could not refresh machine; restart the user service manually." >&2
+        fi
+    fi
+fi
+exit 0

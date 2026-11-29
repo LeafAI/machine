@@ -1,0 +1,109 @@
+#!/bin/sh
+# User-side service management. Never run machine or initialize its config as root.
+set -eu
+
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Run machine-service as the intended non-root user, not with sudo." >&2
+    exit 1
+fi
+: "${HOME:?HOME must be set}"
+os=$(uname -s)
+config="$HOME/.config/machine.yaml"
+label=com.leafai.machine
+agent="$HOME/Library/LaunchAgents/$label.plist"
+domain="gui/$(id -u)"
+
+init_config() {
+    # Existing files (including broken symlinks) are never overwritten.
+    if [ -e "$config" ] || [ -L "$config" ]; then
+        return
+    fi
+    umask 077
+    mkdir -p "$HOME/.config"
+    token=$(openssl rand -hex 32)
+    tmp=$(mktemp "$HOME/.config/.machine.yaml.XXXXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    printf 'listen: "127.0.0.1:6666"\nauth_required: true\napi_key: "%s"\nshell: /bin/sh\n' "$token" > "$tmp"
+    # Atomic no-clobber publication, including concurrent invocations.
+    if ! ln "$tmp" "$config"; then
+        if [ ! -f "$config" ] || [ -L "$config" ]; then
+            return 1
+        fi
+    fi
+    rm -f "$tmp"
+    trap - EXIT HUP INT TERM
+}
+
+enable_linux() {
+    # Enable even without a running user manager; it starts at next login.
+    systemctl --user --no-reload enable machine.service
+    if systemctl --user daemon-reload; then
+        systemctl --user restart machine.service
+    else
+        echo "No reachable systemd user manager; service enabled for next login." >&2
+    fi
+}
+
+enable_macos() {
+    mkdir -p "$HOME/Library/LaunchAgents"
+    install -m 644 "/usr/local/share/machine/$label.plist" "$agent"
+    if launchctl print "$domain" >/dev/null 2>&1; then
+        launchctl enable "$domain/$label"
+        if launchctl print "$domain/$label" >/dev/null 2>&1; then
+            launchctl bootout "$domain/$label"
+        fi
+        launchctl bootstrap "$domain" "$agent"
+    else
+        echo "No GUI login session; LaunchAgent installed for next GUI login." >&2
+    fi
+}
+
+case "${1:-}" in
+    init) init_config ;;
+    enable)
+        init_config
+        case "$os" in
+            Linux) enable_linux ;;
+            Darwin) enable_macos ;;
+            *) echo "Unsupported OS: $os" >&2; exit 1 ;;
+        esac
+        ;;
+    disable)
+        case "$os" in
+            Linux)
+                if systemctl --user daemon-reload; then
+                    systemctl --user stop machine.service
+                fi
+                systemctl --user --no-reload disable machine.service
+                ;;
+            Darwin)
+                if launchctl print "$domain/$label" >/dev/null 2>&1; then
+                    launchctl bootout "$domain/$label"
+                fi
+                rm -f "$agent"
+                ;;
+            *) exit 1 ;;
+        esac
+        ;;
+    status)
+        case "$os" in
+            Linux) systemctl --user status machine.service ;;
+            Darwin) launchctl print "$domain/$label" ;;
+            *) exit 1 ;;
+        esac
+        ;;
+    run)
+        # launchd does not expand HOME in StandardErrorPath or WorkingDirectory.
+        [ "$os" = Darwin ] || exit 1
+        umask 077
+        mkdir -p "$HOME/Library/Logs/LeafAI"
+        chmod 700 "$HOME/Library/Logs/LeafAI"
+        cd "$HOME"
+        exec /usr/local/bin/machine >> "$HOME/Library/Logs/LeafAI/machine.log" 2>&1
+        ;;
+    *)
+        echo "Usage: machine-service {init|enable|disable|status}" >&2
+        exit 2
+        ;;
+esac
