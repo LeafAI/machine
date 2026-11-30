@@ -55,8 +55,10 @@ machine-service status
 journalctl --user -u machine.service -f
 ```
 
-The user service starts at login, restarts on failure, and runs as that
-user, never root. For a headless server that should start at boot and keep
+The user service starts at login, restarts after clean exits and crashes
+(including externally sent SIGTERM or SIGKILL), and runs as that user,
+never root. The five-second restart delay prevents rapid restart loops.
+An explicit systemctl stop or machine-service disable still stops it. For a headless server that should start at boot and keep
 running after logout, opt in to lingering for that user:
 
 ```sh
@@ -90,7 +92,10 @@ The unsigned local installer installs `/usr/local/bin/machine` and enables
 a per-user LaunchAgent (`~/Library/LaunchAgents/com.leafai.machine.plist`)
 for the invoking sudo user when available, otherwise the logged-in console
 user. It starts immediately in an active GUI session and at subsequent GUI
-logins; it restarts on failure. No LaunchDaemon or root server is installed.
+logins. Unconditional KeepAlive restarts the process after clean exits,
+SIGTERM, SIGKILL or crashes, with a five-second launchd throttle interval.
+It does not override an explicit bootout, disable or GUI logout.
+No LaunchDaemon or root server is installed.
 Without an identifiable user, or if activation fails, run
 `machine-service enable` as the intended user after logging in.
 
@@ -98,6 +103,22 @@ Without an identifiable user, or if activation fails, run
 machine-service status
 tail -f ~/Library/Logs/LeafAI/machine.log
 ```
+
+To verify supervision from a local terminal (this briefly interrupts any
+active MCP calls), send a signal to the loaded agent and inspect its PID
+again after launchd has restarted it:
+
+```sh
+job="gui/$(id -u)/com.leafai.machine"
+launchctl print "$job"
+launchctl kill SIGTERM "$job"
+# Allow the graceful shutdown and launchd throttle interval to finish.
+sleep 15
+launchctl print "$job"
+```
+
+Use machine-service disable to stop the service intentionally; killing
+the process is not a persistent stop.
 
 The log is user-private and is not automatically rotated. To reload after
 configuration changes, run `machine-service enable` again (also used to

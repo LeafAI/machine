@@ -16,6 +16,8 @@ case "$format" in
         sh -n "$stage/control/postinst"
         sh -n "$stage/control/prerm"
         grep -Fx 'ExecStart=/usr/bin/machine' "$stage/root/usr/lib/systemd/user/machine.service"
+        grep -Fx 'Restart=always' "$stage/root/usr/lib/systemd/user/machine.service"
+        grep -Fx 'RestartSec=5s' "$stage/root/usr/lib/systemd/user/machine.service"
         prefix="$stage/root/usr"
         ;;
     pkg)
@@ -23,7 +25,13 @@ case "$format" in
         binary=$(find "$stage/expanded" -type f -path '*/usr/local/bin/machine' -print)
         [ -n "$binary" ]
         prefix=${binary%/bin/machine}
-        plutil -lint "$prefix/share/machine/com.leafai.machine.plist"
+        plist="$prefix/share/machine/com.leafai.machine.plist"
+        plutil -lint "$plist"
+        # A SuccessfulExit=false dictionary does not restart clean exits.
+        # Require unconditional Boolean KeepAlive in the packaged plist.
+        [ "$(plutil -extract KeepAlive raw -expect bool -o - "$plist")" = true ]
+        [ "$(plutil -extract RunAtLoad raw -expect bool -o - "$plist")" = true ]
+        [ "$(plutil -extract ThrottleInterval raw -expect integer -o - "$plist")" = 5 ]
         ;;
     *) exit 1 ;;
 esac
