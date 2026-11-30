@@ -1,0 +1,14 @@
+[Unit]
+Description=LeafAI machine MCP server
+ConditionPathExists=%h/.config/machine.yaml
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/machine
+WorkingDirectory=%h
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+[Install]
+WantedBy=default.target

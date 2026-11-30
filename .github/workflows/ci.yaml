@@ -43,12 +43,23 @@ jobs:
           export GOBIN="$RUNNER_TEMP/machine-bin"
           go install .
           "$GOBIN/machine" --help
+      - name: Build and inspect native package
+        run: |
+          if [ "$(uname -s)" = Linux ]; then
+            make deb
+            sh packaging/test-package.sh deb dist/*.deb
+          else
+            make pkg
+            sh packaging/test-package.sh pkg dist/*.pkg
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: machine-${{ matrix.os }}
           path: |
             machine
             coverage.out
+            dist/*.deb
+            dist/*.pkg
 
   install:
     name: Verify public module installation

@@ -1,0 +1,131 @@
+name: Nightly release
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/nightly.yaml'
+      - 'Makefile'
+      - 'packaging/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }}/${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            os: linux
+            arch: amd64
+            format: deb
+          - runner: ubuntu-24.04-arm
+            os: linux
+            arch: arm64
+            format: deb
+          - runner: macos-15-intel
+            os: darwin
+            arch: amd64
+            format: pkg
+          - runner: macos-15
+            os: darwin
+            arch: arm64
+            format: pkg
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: auto
+      PACKAGE_OS: ${{ matrix.os }}
+      PACKAGE_ARCH: ${{ matrix.arch }}
+      PACKAGE_FORMAT: ${{ matrix.format }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify native runner and test
+        run: |
+          test "$(go env GOHOSTOS)" = "$PACKAGE_OS"
+          test "$(go env GOHOSTARCH)" = "$PACKAGE_ARCH"
+          go mod verify
+          make test
+      - name: Build and inspect nightly package
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(make -s package-version)
+          if [ "$PACKAGE_FORMAT" = deb ]; then
+            version="$base~nightly.$GITHUB_RUN_NUMBER"
+            path="dist/machine_${version}_${PACKAGE_ARCH}.deb"
+          else
+            version="$base.$GITHUB_RUN_NUMBER"
+            path="dist/machine-${version}-${PACKAGE_ARCH}.pkg"
+          fi
+          make "$PACKAGE_FORMAT" VERSION="$version"
+          sh packaging/test-package.sh "$PACKAGE_FORMAT" "$path"
+          mkdir -p release
+          cp "$path" "release/machine-${PACKAGE_OS}-${PACKAGE_ARCH}.${PACKAGE_FORMAT}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly-${{ matrix.os }}-${{ matrix.arch }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish rolling nightly
+    needs: package
+    if: github.repository == 'LeafAI/machine' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nightly-*
+          path: release
+          merge-multiple: true
+      - name: Check all assets and generate checksums
+        working-directory: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in machine-linux-amd64.deb machine-linux-arm64.deb machine-darwin-amd64.pkg machine-darwin-arm64.pkg; do
+            test -s "$name"
+          done
+          sha256sum machine-linux-amd64.deb machine-linux-arm64.deb machine-darwin-amd64.pkg machine-darwin-arm64.pkg > SHA256SUMS
+      - name: Update the single nightly tag and prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=nightly
+          printf 'Automated nightly build of main.\n\nCommit: %s\n\nWorkflow: %s/%s/actions/runs/%s\n\nPackages are unsigned; verify SHA256SUMS before installing.\n' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > notes.md
+          assets=(release/machine-linux-amd64.deb release/machine-linux-arm64.deb release/machine-darwin-amd64.pkg release/machine-darwin-arm64.pkg release/SHA256SUMS)
+          # Always reuse one tag; never create date- or SHA-specific tags.
+          git push origin "+$GITHUB_SHA:refs/tags/$tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --title "Nightly" --notes-file notes.md --prerelease --latest=false
+          else
+            gh release create "$tag" "${assets[@]}" --verify-tag --title "Nightly" --notes-file notes.md --prerelease --latest=false
+          fi

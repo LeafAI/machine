@@ -12,6 +12,123 @@ go install github.com/LeafAI/machine@latest
 
 Ensure Go's binary directory is on PATH. Run `machine --help` to check installation.
 
+## Native packages and background user service
+
+Build native packages on the target OS with Go 1.27 or later and GNU Make.
+The packages contain a native amd64 or arm64 executable (no Go installation
+is required on the target). Override the default package version with
+`VERSION=1.2.3`. Build outputs are in `dist/`.
+
+### Nightly downloads
+
+The [Nightly release](https://github.com/LeafAI/machine/releases/tag/nightly)
+is rebuilt daily at 02:23 UTC from `main` and can also be triggered manually
+from Actions. It contains these stable download filenames:
+
+- `machine-linux-amd64.deb`, `machine-linux-arm64.deb`
+- `machine-darwin-amd64.pkg`, `machine-darwin-arm64.pkg`
+- `SHA256SUMS` (verify after downloading)
+
+Only one rolling `nightly` tag and prerelease is maintained; a successful
+run moves the tag to the built commit and replaces the existing assets.
+Stable releases are unaffected. All four native builds and package
+smoke tests must pass before publishing. Nightly packages are unsigned.
+Internal package versions include the workflow run number, so subsequent
+nightlies can be distinguished even though their download names are fixed.
+
+### Debian / Ubuntu (systemd)
+
+```sh
+make deb
+sudo apt install ./dist/machine_0.1.0_$(go env GOHOSTARCH).deb
+```
+
+The package installs `/usr/bin/machine` and a systemd **user** unit
+(`/usr/lib/systemd/user/machine.service`). On fresh installation via sudo,
+the installer attempts to enable and start the service for the invoking
+non-root user. If installed from a root shell, or if automatic activation
+fails, run the following as the intended user:
+
+```sh
+machine-service enable
+machine-service status
+journalctl --user -u machine.service -f
+```
+
+The user service starts at login, restarts on failure, and runs as that
+user, never root. For a headless server that should start at boot and keep
+running after logout, opt in to lingering for that user:
+
+```sh
+sudo loginctl enable-linger "$USER"
+```
+
+Use `systemctl --user restart machine.service` after startup configuration
+changes. Upgrades try to restart running user services without re-enabling disabled
+services or starting inactive ones.
+
+Disable before uninstalling (particularly for accounts without a running
+user manager), then remove the package:
+
+```sh
+machine-service disable
+sudo apt remove machine
+```
+
+Removal also attempts to stop and disable services in active user
+managers. The user configuration is retained. Offline users' enablement
+links can persist until explicitly disabled.
+
+### macOS (launchd)
+
+```sh
+make pkg
+sudo installer -pkg "./dist/machine-0.1.0-$(go env GOHOSTARCH).pkg" -target /
+```
+
+The unsigned local installer installs `/usr/local/bin/machine` and enables
+a per-user LaunchAgent (`~/Library/LaunchAgents/com.leafai.machine.plist`)
+for the invoking sudo user when available, otherwise the logged-in console
+user. It starts immediately in an active GUI session and at subsequent GUI
+logins; it restarts on failure. No LaunchDaemon or root server is installed.
+Without an identifiable user, or if activation fails, run
+`machine-service enable` as the intended user after logging in.
+
+```sh
+machine-service status
+tail -f ~/Library/Logs/LeafAI/machine.log
+```
+
+The log is user-private and is not automatically rotated. To reload after
+configuration changes, run `machine-service enable` again (also used to
+activate after a package upgrade). Reinstalling the package attempts to
+enable the selected user's agent again.
+
+macOS packages do not provide an automatic uninstall command. Disable the
+agent as each enabled user before removing the installed files:
+
+```sh
+machine-service disable
+sudo rm -f /usr/local/bin/machine /usr/local/bin/machine-service
+sudo rm -f /usr/local/share/machine/com.leafai.machine.plist \
+  /usr/local/share/machine/machine.example.yaml /usr/local/share/machine/LICENSE
+sudo pkgutil --forget com.leafai.machine
+```
+
+### Configuration and authentication
+
+On first activation, both packages create `~/.config/machine.yaml` with a
+random 256-bit API key, mode 0600, loopback listener and authentication
+enabled. Existing configuration is never overwritten or removed. Read
+the key privately from this file and configure your MCP client to use
+`http://127.0.0.1:6666/mcp` with the Bearer token. Enable only the
+trusted account that should expose its shell; multiple users on the same
+host need distinct loopback ports. Stop any manually started machine
+instance before enabling the service on the same port. The service environment is not an
+interactive login shell; use `additional_paths` in the configuration to
+add paths and keep tunnel credentials in the private configuration rather
+than relying on interactive shell environment variables.
+
 ## Configure
 
 ```sh

@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+# Installer can target another mounted volume. Do not activate on this host.
+[ "${3:-/}" = / ] || exit 0
+
+# Prefer the invoking sudo user when available, otherwise the GUI console user.
+user=${SUDO_USER:-}
+if [ -z "$user" ] || [ "$user" = root ]; then
+    user=$(/usr/bin/stat -f '%Su' /dev/console)
+fi
+case "$user" in
+    ""|root|loginwindow|_mbsetupuser)
+        echo "machine installed. At GUI login, run: machine-service enable"
+        exit 0 ;;
+esac
+uid=$(/usr/bin/id -u "$user") || exit 0
+[ "$uid" -ne 0 ] || exit 0
+
+# Run the helper with the user's HOME and GUI bootstrap namespace, not root.
+if /bin/launchctl print "gui/$uid" >/dev/null 2>&1; then
+    /bin/launchctl asuser "$uid" /usr/bin/sudo -H -u "$user" \
+        /usr/local/bin/machine-service enable ||
+        echo "Could not activate machine; run machine-service enable as $user." >&2
+else
+    /usr/bin/sudo -H -u "$user" /usr/local/bin/machine-service enable ||
+        echo "Could not activate machine; run machine-service enable as $user." >&2
+fi
+exit 0
