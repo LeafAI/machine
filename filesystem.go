@@ -51,7 +51,7 @@ func(c *Config) validateTools()error{
  for i,p:=range f.AllowedRoots{v,e:=expandPath(p);if e!=nil{return e};f.AllowedRoots[i]=v}
  if f.DefaultWorkdir!=""{v,e:=expandPath(f.DefaultWorkdir);if e!=nil{return e};f.DefaultWorkdir=v}
  if c.Batch.MaxOperations<1||c.Batch.MaxOperations>64||c.Batch.MaxParallel<1||c.Batch.MaxParallel>16||c.Batch.MaxOutputBytes<1024||c.Batch.MaxOutputBytes>4194304{return errors.New("invalid batch limits")}
- for _,n:=range c.Tools.Enabled{if isGitHubProjectTool(n){if !c.AuthRequired{return errors.New("GitHub project tools require MCP authentication")};if e:=c.GitHubProjects.validate();e!=nil{return e};continue};if n!="shell"&&n!="notify"&&len(f.AllowedRoots)==0{return errors.New("native tools require explicit filesystem.allowed_roots")}}
+ for _,n:=range c.Tools.Enabled{if isGitHubProjectTool(n){if e:=c.GitHubProjects.validate();e!=nil{return e};continue};if n!="shell"&&n!="notify"&&len(f.AllowedRoots)==0{return errors.New("native tools require explicit filesystem.allowed_roots")}}
  return nil
 }
 type fileLocation struct{root *os.Root; name string; absolute string}

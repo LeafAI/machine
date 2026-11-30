@@ -27,7 +27,6 @@ func registerNative[I,O any](server *mcp.Server,start Config,path string,slots c
   if name!="batch"{select{case slots<-struct{}{}:defer func(){<-slots}();default:out.Error="tool concurrency limit reached";return &mcp.CallToolResult{},out,nil}}else{select{case coordinators<-struct{}{}:defer func(){<-coordinators}();default:out.Error="batch concurrency limit reached";return &mcp.CallToolResult{},out,nil};ctx=context.WithValue(ctx,batchSlotsKey{},slots);ctx=context.WithValue(ctx,batchLoggerKey{},calls)}
   c,e:=loadConfig(path);if e!=nil{out.Error="invalid configuration";return &mcp.CallToolResult{},out,nil}
   // Registration is fixed until restart; enforce startup allowlist in batches.
-  if isGitHubProjectTool(name)&&!c.AuthRequired{out.Error="GitHub project tools require MCP authentication";return &mcp.CallToolResult{},out,nil}
   c.Tools=start.Tools
   ctx,cancel:=context.WithTimeout(ctx,time.Duration(c.TimeoutSeconds)*time.Second);defer cancel()
   out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error()}

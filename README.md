@@ -327,7 +327,8 @@ authorization may be required. See [GitHub's Projects API guide](https://docs.gi
 Add to your existing private, mode 0600 `~/.config/machine.yaml`:
 
 ```yaml
-auth_required: true
+# Optional MCP authentication setting; defaults to true.
+# auth_required: false
 tools:
   enabled:
     - github_project_list
@@ -352,7 +353,12 @@ Set `allow_write: false` for read-only access. The environment variable
 file is usually easiest for background services. Never pass a token in an
 MCP request. Restart to change tool registration; configuration permissions
 and credentials are reloaded on each invocation. These tools do not require
-filesystem roots, are not callable through batch, and require MCP authentication.
+filesystem roots and are not callable through batch. MCP authentication is
+optional and independent of GitHub authentication: a PAT is always required,
+even with `auth_required: false`. In that mode any permitted local MCP client
+can invoke enabled project tools using the server's PAT, including write
+operations if `allow_write: true`. Use unauthenticated mode only in trusted
+local environments; do not forward or proxy the unauthenticated endpoint.
 
 | Tool | Arguments (in addition to organization and project_number unless noted) |
 | --- | --- |

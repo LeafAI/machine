@@ -204,11 +204,37 @@ func TestGitHubProjectMCPRegistration(t *testing.T) {
 			t.Fatal("credential exposed in schema")
 		}
 	}
-	// Authentication is required even when the PAT is present.
-	if err = os.WriteFile(path, []byte(cfg+"auth_required: false\n"), 0600); err != nil {
+	// MCP authentication is optional; GitHub authentication is independent.
+	projectMock(t, func(q string, v map[string]any) (int, string) {
+		return 200, `{"data":{"organization":{"projectV2":{"id":"PVT_1"}}}}`
+	})
+	unauth := strings.Replace(cfg, "api_key: "+strings.Repeat("x", 32)+"\n", "auth_required: false\n", 1)
+	if err = os.WriteFile(path, []byte(unauth), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := loadConfig(path)
+	if err != nil || reloaded.AuthRequired {
+		t.Fatalf("project tools must support disabled MCP authentication: %v", err)
+	}
+	// Exercise the actual registered tool after reloading auth_required=false.
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "github_project_get", Arguments: map[string]any{"organization": "LeafAI", "project_number": 1}})
+	if err != nil || res == nil || res.IsError {
+		t.Fatalf("project tool call failed: %v", err)
+	}
+	b, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out ToolResponse[GitHubProjectOutput]
+	if err := json.Unmarshal(b, &out); err != nil || out.Error != "" || out.Result.Data["id"] != "PVT_1" {
+		t.Fatalf("project tool result: %s, %v", b, err)
+	}
+	// PAT is still mandatory, regardless of MCP authentication.
+	withoutPAT := strings.Replace(unauth, "  pat: "+fakeProjectPAT+"\n", "", 1)
+	if err = os.WriteFile(path, []byte(withoutPAT), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = loadConfig(path); err == nil {
-		t.Fatal("unauthenticated project configuration accepted")
+		t.Fatal("missing GitHub PAT accepted with MCP authentication disabled")
 	}
 }

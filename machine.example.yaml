@@ -68,6 +68,8 @@ tunnel:
 
 # GitHub organization Projects v2 (opt-in; add desired github_project_* tools
 # to tools.enabled). Configure a PAT in this private file or MACHINE_GITHUB_PAT.
+# PAT is mandatory even when auth_required is false. In that case local MCP
+# callers can use the server's GitHub permissions; enable only for trusted use.
 # github_projects:
 #   pat: "github_pat_REPLACE_WITH_REAL_TOKEN"
 #   organizations: [LeafAI]
