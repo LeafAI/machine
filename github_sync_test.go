@@ -320,6 +320,7 @@ func (s *syncFixture) graph(w http.ResponseWriter, r *http.Request) {
 				map[string]any{"id": "F_status", "name": "Status", "dataType": "SINGLE_SELECT", "options": []syncOption{{ID: "opt_ready", Name: "Ready"}, {ID: "opt_done", Name: "Done"}, {ID: "opt_progress", Name: "Doing"}, {ID: "opt_blocked", Name: "Blocked"}, {ID: "opt_backlog", Name: "Backlog"}, {ID: "opt_review", Name: "Review"}}},
 				map[string]any{"id": "F_priority", "name": "Priority", "dataType": "SINGLE_SELECT", "options": []syncOption{{ID: "p0", Name: "P0"}, {ID: "p1", Name: "P1"}}},
 				map[string]any{"id": "F_text", "name": "Notes", "dataType": "TEXT"},
+				map[string]any{"id": "F_tags", "name": "Tags", "dataType": "MULTI_SELECT", "multiSelectOptions": []syncOption{{ID: "tag_a", Name: "Alpha"}, {ID: "tag_b", Name: "Beta"}}},
 			}
 			if s.workflow {
 				defs = append(defs, map[string]any{"id": "F_block", "name": "External blocker", "dataType": "TEXT"}, map[string]any{"id": "F_accept", "name": "Acceptance", "dataType": "TEXT"}, map[string]any{"id": "F_iteration", "name": "Sprint", "dataType": "ITERATION", "configuration": map[string]any{"iterations": []syncIteration{{ID: "it1", Title: "Sprint 1"}, {ID: "it2", Title: "Sprint 2"}}, "completedIterations": []syncIteration{}}})
@@ -398,6 +399,13 @@ func (s *syncFixture) graph(w http.ResponseWriter, r *http.Request) {
 				switch k {
 				case "singleSelectOptionId":
 					v["optionId"] = x
+				case "multiSelectOptionIds":
+					opts := []map[string]any{}
+					for _, id := range x.([]any) {
+						opts = append(opts, map[string]any{"id": id})
+					}
+					v["options"] = opts
+					v["__typename"] = "ProjectV2ItemFieldMultiSelectValue"
 				default:
 					v[k] = x
 				}
@@ -649,5 +657,39 @@ func TestGitHubSyncMissingMarkerFailsClosed(t *testing.T) {
 	out, e = githubProjectSync(ctx, c, in)
 	if e == nil || out.Conflicts != 1 || s.creates != 1 {
 		t.Fatalf("missing marker recreated issue: %+v %v", out, e)
+	}
+}
+
+func TestGitHubSyncMultiSelect(t *testing.T) {
+	c, s, _ := syncFixtureConfig(t)
+	ctx := context.Background()
+	opts := []string{"Beta", "Alpha"}
+	in := syncInput(GitHubSyncTask{ExternalID: "multi", Title: "Multi select", Fields: []GitHubSyncField{{Field: "Tags", Options: &opts}}})
+	out, e := githubProjectSync(ctx, c, in)
+	if e != nil || out.Created != 1 {
+		t.Fatalf("multi-select sync: %+v %v", out, e)
+	}
+	issue := s.issues[out.Items[0].IssueNumber]
+	got := issue.Fields["F_tags"]["multiSelectOptionIds"].([]any)
+	if len(got) != 2 || got[0] != "tag_a" || got[1] != "tag_b" {
+		t.Fatalf("wrong resolved multi-select IDs: %+v", got)
+	}
+	before := s.mutations
+	opts = []string{"tag_a", "Beta"}
+	out, e = githubProjectSync(ctx, c, in)
+	if e != nil || out.Unchanged != 1 || s.mutations != before {
+		t.Fatalf("multi-select repeat: %+v %v", out, e)
+	}
+	opts = []string{"Alpha", "tag_a"}
+	if _, e = githubProjectSync(ctx, c, in); e == nil || s.mutations != before {
+		t.Fatal("duplicate multi-select option accepted")
+	}
+	in.Items[0].Fields = []GitHubSyncField{{Field: "Tags", Clear: true}}
+	out, e = githubProjectSync(ctx, c, in)
+	if e != nil || out.Updated != 1 || s.mutations != before+1 {
+		t.Fatalf("clear multi-select: %+v %v", out, e)
+	}
+	for q := range s.graphql {
+		t.Logf("graphql: %q", q)
 	}
 }

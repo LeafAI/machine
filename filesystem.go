@@ -34,7 +34,7 @@ type BatchConfig struct {
 func defaultFilesystem() FilesystemConfig {return FilesystemConfig{MaxReadBytes:1048576,MaxWriteBytes:4194304,MaxSearchResults:200,RespectGitignore:true}}
 func defaultBatch() BatchConfig{return BatchConfig{MaxOperations:16,MaxParallel:4,MaxOutputBytes:262144}}
 var knownTools=map[string]bool{"shell":true,"file_read":true,"file_write":true,"file_edit":true,"file_info":true,"file_search":true,"file_grep":true,"file_glob":true,"directory_list":true,"batch":true,"notify":true}
-func init(){for _,name:=range githubProjectTools{knownTools[name]=true};for _,name:=range githubWBSTools{knownTools[name]=true};for _,name:=range githubSyncTools{knownTools[name]=true};for _,name:=range githubWorkflowTools{knownTools[name]=true}}
+func init(){for _,name:=range githubProjectTools{knownTools[name]=true};for _,name:=range githubWBSTools{knownTools[name]=true};for _,name:=range githubSyncTools{knownTools[name]=true};for _,name:=range githubWorkflowTools{knownTools[name]=true};for _,name:=range githubAdminTools{knownTools[name]=true}}
 func (c Config) enabled(name string)bool{for _,n:=range c.Tools.Enabled{if n==name{return true}};return false}
 func expandPath(p string)(string,error){
  p=os.ExpandEnv(p)

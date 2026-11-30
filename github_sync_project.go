@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"reflect"
+	"sort"
 	"strings"
 )
 
@@ -39,6 +40,7 @@ type syncFieldDefinition struct {
 	Name          string       `json:"name"`
 	DataType      string       `json:"dataType"`
 	Options       []syncOption `json:"options"`
+	MultiOptions  []syncOption `json:"multiSelectOptions"`
 	Configuration struct {
 		Iterations          []syncIteration `json:"iterations"`
 		CompletedIterations []syncIteration `json:"completedIterations"`
@@ -138,6 +140,20 @@ func syncResolveFields(defs []syncFieldDefinition, t GitHubSyncTask) ([]syncReso
 			}
 			v.SingleSelectOptionID = &opt.ID
 		}
+		if f.Options != nil {
+			ids := []string{}
+			if len(*f.Options) < 1 || len(*f.Options) > 100 {
+				return nil, githubFailure("invalid_argument", "multi-select requires 1-100 options")
+			}
+			for _, key := range *f.Options {
+				o, e := syncResolveNamed(d.MultiOptions, key, func(v syncOption) string { return v.ID }, func(v syncOption) string { return v.Name })
+				if e != nil {
+					return nil, e
+				}
+				ids = append(ids, o.ID)
+			}
+			v.MultiSelectOptionIDs = &ids
+		}
 		if f.Iteration != nil {
 			its := append(append([]syncIteration{}, d.Configuration.Iterations...), d.Configuration.CompletedIterations...)
 			it, e := syncResolveNamed(its, *f.Iteration, func(v syncIteration) string { return v.ID }, func(v syncIteration) string { return v.Title })
@@ -156,7 +172,7 @@ func syncResolveFields(defs []syncFieldDefinition, t GitHubSyncTask) ([]syncReso
 		if e != nil {
 			return nil, githubFailure("invalid_argument", e.Error())
 		}
-		types := map[string]string{"TEXT": "text", "NUMBER": "number", "DATE": "date", "SINGLE_SELECT": "singleSelectOptionId", "ITERATION": "iterationId"}
+		types := map[string]string{"TEXT": "text", "NUMBER": "number", "DATE": "date", "SINGLE_SELECT": "singleSelectOptionId", "MULTI_SELECT": "multiSelectOptionIds", "ITERATION": "iterationId"}
 		k, ok := types[d.DataType]
 		if !ok {
 			return nil, githubFailure("unsupported_field", "project field type cannot be edited by synchronization")
@@ -274,11 +290,12 @@ type syncFieldWire struct {
 	Field    struct {
 		ID string `json:"id"`
 	} `json:"field"`
-	Text        *string  `json:"text"`
-	Number      *float64 `json:"number"`
-	Date        *string  `json:"date"`
-	OptionID    *string  `json:"optionId"`
-	IterationID *string  `json:"iterationId"`
+	Text         *string       `json:"text"`
+	Number       *float64      `json:"number"`
+	Date         *string       `json:"date"`
+	OptionID     *string       `json:"optionId"`
+	MultiOptions *[]syncOption `json:"options"`
+	IterationID  *string       `json:"iterationId"`
 }
 
 func (v syncFieldWire) value() map[string]any {
@@ -294,6 +311,14 @@ func (v syncFieldWire) value() map[string]any {
 	}
 	if v.OptionID != nil {
 		m["singleSelectOptionId"] = *v.OptionID
+	}
+	if v.MultiOptions != nil {
+		ids := []string{}
+		for _, o := range *v.MultiOptions {
+			ids = append(ids, o.ID)
+		}
+		sort.Strings(ids)
+		m["multiSelectOptionIds"] = ids
 	}
 	if v.IterationID != nil {
 		m["iterationId"] = *v.IterationID
@@ -350,6 +375,18 @@ func (g githubProjectClient) syncFieldValues(ctx context.Context, projectID stri
 			// Unsupported field types are not explicitly managed.
 			if v.Field.ID == "" {
 				continue
+			}
+			if v.Typename == "ProjectV2ItemFieldMultiSelectValue" && v.MultiOptions == nil {
+				return nil, githubFailure("invalid_response", "missing multi-select option evidence")
+			}
+			if v.MultiOptions != nil {
+				seenOptions := map[string]bool{}
+				for _, o := range *v.MultiOptions {
+					if !githubID(o.ID) || seenOptions[o.ID] {
+						return nil, githubFailure("invalid_response", "invalid multi-select option identity")
+					}
+					seenOptions[o.ID] = true
+				}
 			}
 			if !githubID(v.Field.ID) || len(v.value()) > 1 {
 				return nil, githubFailure("invalid_response", "invalid field value")

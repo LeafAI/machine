@@ -22,7 +22,7 @@ func isGitHubWBSTool(name string) bool {
 	return false
 }
 func isGitHubTool(name string) bool {
-	return isGitHubProjectTool(name) || isGitHubWBSTool(name) || isGitHubSyncTool(name) || isGitHubWorkflowTool(name)
+	return isGitHubProjectTool(name) || isGitHubWBSTool(name) || isGitHubSyncTool(name) || isGitHubWorkflowTool(name) || isGitHubAdminTool(name)
 }
 
 // Internal issue identity and minimal metadata. Standard issue CRUD is owned
