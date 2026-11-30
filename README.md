@@ -460,3 +460,10 @@ parents. Workflow policy can require current-head successful PR checks
 and approved reviews; summaries distinguish native and qualified leaf
 progress, stale items and inconsistent evidence. See the
 [Phase 5 workflow contracts](docs/github-workflow.md#phase-5-stronger-evidence-and-reconciliation).
+
+### Live GitHub acceptance (explicit opt-in)
+
+The normal tests use mocks. For actual GitHub API verification against
+fresh disposable private resources, see the
+[live acceptance procedure](docs/github-live-acceptance.md). It is
+disabled by default and never falls back to the normal Runner PAT.
