@@ -37,6 +37,7 @@ type Config struct {
  Proxy ProxyConfig `yaml:"proxy"`
  Tunnel TunnelConfig `yaml:"tunnel"`
  Notify NotifyConfig `yaml:"notify"`
+ GitHubProjects GitHubProjectConfig `yaml:"github_projects"`
  Shell string `yaml:"shell"`
  AdditionalPaths []string `yaml:"additional_paths"`
  TimeoutSeconds int `yaml:"timeout_seconds"`

@@ -35,6 +35,16 @@ func registerNative[I,O any](server *mcp.Server,start Config,path string,slots c
 }
 func registerNativeTools(server *mcp.Server,c Config,path string,slots chan struct{},calls *callLogger){
  notifier:=newNotifier(calls)
+ registerNative(server,c,path,slots,calls,"github_project_list","List accessible Projects v2 in an allowed GitHub organization. Supports cursor pagination.",githubProjectList)
+ registerNative(server,c,path,slots,calls,"github_project_get","Get an organization project by its project number.",githubProjectGet)
+ registerNative(server,c,path,slots,calls,"github_project_fields","List project fields, IDs, select options and iterations with pagination.",githubProjectFields)
+ registerNative(server,c,path,slots,calls,"github_project_items","List project items, linked issues or pull requests, and initial field values with pagination.",githubProjectItems)
+ registerNative(server,c,path,slots,calls,"github_project_item_get","Get an item and its paginated custom field values in a selected project.",githubProjectItemGet)
+ registerNative(server,c,path,slots,calls,"github_project_add_item","Add an existing GitHub issue or pull request to a project by URL or node ID.",githubProjectAddItem)
+ registerNative(server,c,path,slots,calls,"github_project_create_draft","Create a draft issue in a project.",githubProjectCreateDraft)
+ registerNative(server,c,path,slots,calls,"github_project_update_field","Set or clear one project item field: text, number, date, single-select or iteration.",githubProjectUpdateField)
+ registerNative(server,c,path,slots,calls,"github_project_manage_item","Archive, restore, remove or move a project item. Remove does not delete the underlying issue or pull request.",githubProjectManageItem)
+ registerNative(server,c,path,slots,calls,"github_project_update","Update project title, short description, README or open/closed state.",githubProjectUpdate)
  registerNative(server,c,path,slots,calls,"notify","Submit a macOS dialog or system notification on the local desktop. Returns immediately; submitted does not confirm display or acknowledgement.",notifier.submit)
  registerNative(server,c,path,slots,calls,"file_read","Read an explicit inclusive line range of a UTF-8 file; returns content and SHA-256.",fileRead)
  registerNative(server,c,path,slots,calls,"file_write","Create a UTF-8 file, or explicitly overwrite it. Supports conditional SHA-256.",fileWrite)

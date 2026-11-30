@@ -73,7 +73,7 @@ func shellEnvironment(env []string) []string {
  result:=make([]string,0,len(env))
  for _,entry:=range env{
   name,_,_:=strings.Cut(entry,"=")
-  if strings.HasPrefix(name,"CONTROL_PLANE_")||name=="OPENAI_ADMIN_KEY"||name=="OPENAI_API_KEY"{continue}
+  if strings.HasPrefix(name,"CONTROL_PLANE_")||name=="OPENAI_ADMIN_KEY"||name=="OPENAI_API_KEY"||name=="MACHINE_GITHUB_PAT"{continue}
   result=append(result,entry)
  }
  return result
