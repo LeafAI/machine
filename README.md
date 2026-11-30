@@ -309,3 +309,89 @@ notify:
 ```
 
 Example arguments: `{"message":"Task done","title":"Notice","mode":"dialog"}`. Use `mode: notification` for a Notification Center banner, optionally with `sound: Glass`. Dialogs have an OK button and optional `timeout_seconds` (0 means wait indefinitely); sounds apply only to notifications. An explicit empty sound disables the configured default. `notify` is unsupported on Linux and cannot be invoked through read-only `batch`. The response follows the native tool envelope: `{"tool_call_id":"call_...","result":{"status":"submitted","mode":"dialog"}}`. Submission confirms only that `/usr/bin/osascript` started, not that a popup was displayed or acknowledged. A graphical login session and appropriate macOS permissions/settings are required. A LaunchDaemon or headless SSH environment may not display UI. Notifications may contain sensitive text visible on screen and in process arguments. Message and title are excluded from argument logs. A fixed AppleScript receives literal argv values; no shell evaluation. Child processes are reaped asynchronously and share a bounded pending-process limit per server (1–32); this does not rate-limit completed notifications. Notifications have a 30-second process watchdog; timed dialogs have an additional 15-second watchdog. Untimed dialogs can remain open until acknowledged, including across tunnel reconnections. They are not durable jobs; process restart does not guarantee cleanup or delivery. Notification process failures after submission are logged without message content.
+
+## GitHub organization Projects v2
+
+Native project tools use GitHub's GraphQL API at
+`https://api.github.com/graphql`. They are disabled by default and do not
+require the GitHub CLI. Enable only the operations your MCP clients need.
+
+Create a personal access token (PAT) in GitHub developer settings. For a
+fine-grained PAT, select the organization as resource owner and grant its
+Projects permission (read-only or read/write). Grant access to the relevant
+repositories and issue/pull-request read permissions as needed. For a classic
+PAT, use `read:project` for reads or `project` for writes, plus appropriate
+repository permissions for private content. Organization approval and SSO
+authorization may be required. See [GitHub's Projects API guide](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects).
+
+Add to your existing private, mode 0600 `~/.config/machine.yaml`:
+
+```yaml
+auth_required: true
+tools:
+  enabled:
+    - github_project_list
+    - github_project_get
+    - github_project_fields
+    - github_project_items
+    - github_project_item_get
+    - github_project_add_item
+    - github_project_create_draft
+    - github_project_update_field
+    - github_project_manage_item
+    - github_project_update
+github_projects:
+  pat: "github_pat_REPLACE_WITH_REAL_TOKEN"
+  organizations: [LeafAI]
+  allow_write: true
+```
+
+Preserve the existing MCP API key and any other enabled tools you need.
+Set `allow_write: false` for read-only access. The environment variable
+`MACHINE_GITHUB_PAT` takes precedence over the YAML token, but the private YAML
+file is usually easiest for background services. Never pass a token in an
+MCP request. Restart to change tool registration; configuration permissions
+and credentials are reloaded on each invocation. These tools do not require
+filesystem roots, are not callable through batch, and require MCP authentication.
+
+| Tool | Arguments (in addition to organization and project_number unless noted) |
+| --- | --- |
+| github_project_list | organization, optional limit and cursor (no project_number) |
+| github_project_get | project_number |
+| github_project_fields | optional limit and cursor; includes field IDs, options, iterations |
+| github_project_items | optional limit and cursor; first ten field values per item |
+| github_project_item_get | item_id, optional limit and cursor for field values |
+| github_project_add_item | exactly one of content_id or canonical GitHub issue/PR URL (url) |
+| github_project_create_draft | title, optional body |
+| github_project_update_field | item_id, field_id, exactly one of text, number, date, single_select_option_id, iteration_id, or clear: true |
+| github_project_manage_item | item_id, action: archive/restore/remove/move; optional after_id for move (omit for top) |
+| github_project_update | any of title, short_description, readme, closed |
+
+All paginated calls default to 20 entries (maximum 100). Pass the returned
+`pageInfo.endCursor` as `cursor` when `pageInfo.hasNextPage` is true.
+Project numbers come from organization project URLs; item and field IDs
+are GraphQL node IDs. Adding an item returns its project item ID, which is
+different from the issue or PR ID. For example, update a Status field
+using IDs discovered via the fields and items tools:
+
+```json
+{
+  "organization": "LeafAI",
+  "project_number": 3,
+  "item_id": "PVTI_example",
+  "field_id": "PVTSSF_example",
+  "single_select_option_id": "example-option"
+}
+```
+
+Dates use YYYY-MM-DD. Remove deletes the project membership, not the linked
+repository issue/PR; a removed draft may be lost. Project creation/deletion,
+repository issue edits and unsupported custom field types are outside these
+tools. GitHub enforces the PAT's own permissions; the configured organization
+allowlist additionally limits target projects. Linked items can belong to
+other repositories if GitHub permits access. Errors are sanitized, requests
+are bounded, and mutations are never automatically replayed. Check project
+state before retrying an ambiguous failure. Project tool output is not
+included in call-log previews, even if logging output is enabled.
+Shell and filesystem access by the same account is not a credential sandbox:
+use a dedicated unprivileged account and disable unrelated tools where possible.

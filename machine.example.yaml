@@ -65,3 +65,10 @@ tunnel:
 #   default_sound: ""
 #   max_message_bytes: 4096
 #   max_pending_dialogs: 4
+
+# GitHub organization Projects v2 (opt-in; add desired github_project_* tools
+# to tools.enabled). Configure a PAT in this private file or MACHINE_GITHUB_PAT.
+# github_projects:
+#   pat: "github_pat_REPLACE_WITH_REAL_TOKEN"
+#   organizations: [LeafAI]
+#   allow_write: false
