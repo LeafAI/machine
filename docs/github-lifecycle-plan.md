@@ -19,7 +19,7 @@ Audit performed 2026-11-30 against the actual connected GitHub plugin inventory 
 | Organization issue types and issue type assignment | Runner | fetch rejects /orgs/{org}/issue-types; create_issue/update_issue schemas lack type assignment. |
 | Existing GitHub Projects v2 tools | Runner | No equivalent plugin project tools. |
 | Project sync, task group creation, batch | Runner (Phase 2A) | Compound operations, internal API helpers only; no standalone issue CRUD.
-| Project summary, task selection and workflow transitions | Runner (Phase 2B) | Dependency/PR evidence and server-configured lifecycle rules. |
+| Project summary, task selection, workflow transitions and reconciliation | Runner (Phases 2B/5) | Dependency/PR evidence, optional check/review gates, scoped status reconciliation and qualified progress. |
 | Project configuration | Runner (Phase 3) | Native create/copy, fields, draft conversion, views, reports, repository links and iteration configuration; only documented API inputs. |
 | Label definitions and milestones | Runner (Phase 4) | Rechecked plugin inventory and fetch list/detail denials; definition list/get/create/edit/delete and milestone close/reopen. Plugin still owns assignment. |
 | Organization issue-type definition management | Runner (Phase 4) | Create/edit/enable/disable/delete via documented REST; existing github_issue_types handles reads. |
@@ -48,7 +48,7 @@ Each increment requires focused changes, mock tests, documentation, formatting, 
 
 ## Tool contract inventory
 
-Phase 1 contracts are documented in [GitHub WBS](github-wbs.md); Phase 2A sync, compound task creation and batch are documented in [project synchronization](github-sync.md). Phase 2B summary, task selection and validated transitions are documented in [project workflow](github-workflow.md). Phase 3 administration is documented in [Projects V2 administration](github-project-admin.md); the existing project tools retain their compatible schemas, with added multi-select field support. Phase 4 definition management is documented in [classification and planning](github-classification.md). Advanced orchestration remains a separate increment; verify the current plugin and GitHub API before each increment.
+Phase 1 contracts are documented in [GitHub WBS](github-wbs.md); Phase 2A sync, compound task creation and batch are documented in [project synchronization](github-sync.md). Phase 2B summary, task selection and validated transitions are documented in [project workflow](github-workflow.md). Phase 3 administration is documented in [Projects V2 administration](github-project-admin.md); the existing project tools retain their compatible schemas, with added multi-select field support. Phase 4 definition management is documented in [classification and planning](github-classification.md). Phase 5 adds [stronger evidence and reconciliation](github-workflow.md#phase-5-stronger-evidence-and-reconciliation), with end-to-end mock lifecycle acceptance tests. Live acceptance remains explicit opt-in against dedicated resources.
 
 | Tool | Phase | Contract |
 |---|---|---|
@@ -88,6 +88,7 @@ Phase 1 contracts are documented in [GitHub WBS](github-wbs.md); Phase 2A sync, 
 | github_label_manage | 4 implemented | repository, list/get/create/edit/delete, name or ID, color/description, pagination, destructive confirmation |
 | github_milestone_manage | 4 implemented | repository, list/get/create/edit/close/reopen/delete, number or unique title/ID, description/due date; destructive confirmation |
 | github_issue_type_manage | 4 implemented | organization, create/edit/enable/disable/delete, type reference, name/color/description/enabled, destructive confirmation |
+| github_project_reconcile | 5 implemented | bounded project scope, preview by default, explicit scoped apply, validated Done edges and per-item outcomes |
 
 No standalone github_issue_create, github_issue_update, github_issue_get, github_issue_list/search, PR lifecycle or CI tools. No standalone github_issue_parent: raw read already covered by fetch, and the WBS aggregate includes the parent.
 

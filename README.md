@@ -451,3 +451,12 @@ These fill gaps in the GitHub plugin; assigning labels/milestones
 to issues remains with that plugin. Existing github_issue_types
 and github_issue_set_type remain available.
 See [classification contracts, permissions and recovery](docs/github-classification.md).
+
+### Lifecycle reconciliation and verification
+
+The optional github_project_reconcile tool previews and explicitly
+reconciles completed issues to configured Done status, children before
+parents. Workflow policy can require current-head successful PR checks
+and approved reviews; summaries distinguish native and qualified leaf
+progress, stale items and inconsistent evidence. See the
+[Phase 5 workflow contracts](docs/github-workflow.md#phase-5-stronger-evidence-and-reconciliation).
