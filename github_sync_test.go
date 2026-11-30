@@ -20,16 +20,21 @@ import (
 )
 
 type syncFixtureIssue struct {
-	Number    int
-	Title     string
-	Body      string
-	Labels    []string
-	UpdatedAt string
-	Parent    int
-	Blockers  []int
-	ItemID    string
-	Archived  bool
-	Fields    map[string]map[string]any
+	Number      int
+	State       string
+	StateReason string
+	Assignees   []string
+	Milestone   *GitHubWorkflowMilestone
+	PRs         []map[string]any
+	Title       string
+	Body        string
+	Labels      []string
+	UpdatedAt   string
+	Parent      int
+	Blockers    []int
+	ItemID      string
+	Archived    bool
+	Fields      map[string]map[string]any
 }
 type syncFixture struct {
 	t               *testing.T
@@ -47,6 +52,9 @@ type syncFixture struct {
 	changeField     int
 	fieldReads      int
 	graphql         map[string]bool
+	workflow        bool
+	invalidPR       bool
+	foreignItem     bool
 }
 
 func syncFixtureConfig(t *testing.T) (Config, *syncFixture, string) {
@@ -77,7 +85,19 @@ func (s *syncFixture) wire(i *syncFixtureIssue) map[string]any {
 	for _, name := range i.Labels {
 		labels = append(labels, map[string]any{"name": name})
 	}
-	return map[string]any{"id": 1000 + i.Number, "node_id": fmt.Sprintf("I_%d", i.Number), "number": i.Number, "repository_url": "https://api.github.com/repos/LeafAI/test", "title": i.Title, "state": "open", "body": i.Body, "labels": labels, "updated_at": i.UpdatedAt}
+	state := i.State
+	if state == "" {
+		state = "open"
+	}
+	assignees := []map[string]any{}
+	for _, login := range i.Assignees {
+		assignees = append(assignees, map[string]any{"login": login})
+	}
+	out := map[string]any{"id": 1000 + i.Number, "node_id": fmt.Sprintf("I_%d", i.Number), "number": i.Number, "repository_url": "https://api.github.com/repos/LeafAI/test", "title": i.Title, "state": state, "body": i.Body, "labels": labels, "updated_at": i.UpdatedAt, "assignees": assignees, "milestone": i.Milestone}
+	if i.StateReason != "" {
+		out["state_reason"] = i.StateReason
+	}
+	return out
 }
 func (s *syncFixture) byNode(id string) *syncFixtureIssue {
 	for _, i := range s.issues {
@@ -296,11 +316,42 @@ func (s *syncFixture) graph(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.Contains(in.Query, "organization(login:") {
 		if strings.Contains(in.Query, "fields(first:") {
-			project(map[string]any{"fields": syncFixturePage([]any{
-				map[string]any{"id": "F_status", "name": "Status", "dataType": "SINGLE_SELECT", "options": []syncOption{{ID: "opt_ready", Name: "Ready"}, {ID: "opt_done", Name: "Done"}}},
+			defs := []any{
+				map[string]any{"id": "F_status", "name": "Status", "dataType": "SINGLE_SELECT", "options": []syncOption{{ID: "opt_ready", Name: "Ready"}, {ID: "opt_done", Name: "Done"}, {ID: "opt_progress", Name: "Doing"}, {ID: "opt_blocked", Name: "Blocked"}, {ID: "opt_backlog", Name: "Backlog"}, {ID: "opt_review", Name: "Review"}}},
 				map[string]any{"id": "F_priority", "name": "Priority", "dataType": "SINGLE_SELECT", "options": []syncOption{{ID: "p0", Name: "P0"}, {ID: "p1", Name: "P1"}}},
 				map[string]any{"id": "F_text", "name": "Notes", "dataType": "TEXT"},
-			})})
+			}
+			if s.workflow {
+				defs = append(defs, map[string]any{"id": "F_block", "name": "External blocker", "dataType": "TEXT"}, map[string]any{"id": "F_accept", "name": "Acceptance", "dataType": "TEXT"}, map[string]any{"id": "F_iteration", "name": "Sprint", "dataType": "ITERATION", "configuration": map[string]any{"iterations": []syncIteration{{ID: "it1", Title: "Sprint 1"}, {ID: "it2", Title: "Sprint 2"}}, "completedIterations": []syncIteration{}}})
+			}
+			project(map[string]any{"fields": syncFixturePage(defs)})
+		} else if strings.Contains(in.Query, "items(first:") {
+			nums := []int{}
+			for _, i := range s.issues {
+				if i.ItemID != "" {
+					nums = append(nums, i.Number)
+				}
+			}
+			sort.Ints(nums)
+			nodes := []any{}
+			for _, num := range nums {
+				i := s.issues[num]
+				nodes = append(nodes, map[string]any{"id": i.ItemID, "type": "ISSUE", "isArchived": i.Archived, "content": map[string]any{"__typename": "Issue", "id": fmt.Sprintf("I_%d", num), "number": num, "repository": map[string]any{"nameWithOwner": "LeafAI/test"}}})
+			}
+			if s.foreignItem {
+				nodes = append(nodes, map[string]any{"id": "PVTI_foreign", "type": "ISSUE", "isArchived": false, "content": map[string]any{"__typename": "Issue", "id": "I_foreign", "number": 999, "repository": map[string]any{"nameWithOwner": "LeafAI/private"}}})
+			}
+			total := len(nodes)
+			offset := 0
+			if a, ok := in.Variables["after"].(string); ok {
+				offset, _ = strconv.Atoi(a)
+			}
+			limit := int(in.Variables["first"].(float64))
+			end := min(offset+limit, total)
+			page := syncFixturePage(nodes[offset:end])
+			page["totalCount"] = total
+			page["pageInfo"] = map[string]any{"hasNextPage": end < total, "endCursor": strconv.Itoa(end)}
+			project(map[string]any{"items": page})
 		} else {
 			project(map[string]any{"number": 1, "closed": false})
 		}
@@ -313,6 +364,19 @@ func (s *syncFixture) graph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo := map[string]any{"nameWithOwner": "LeafAI/test"}
+	if strings.Contains(in.Query, "closedByPullRequestsReferences(") {
+		prs := i.PRs
+		if prs == nil {
+			prs = []map[string]any{}
+		}
+		page := syncFixturePage(prs)
+		page["totalCount"] = len(prs)
+		if s.invalidPR {
+			page["totalCount"] = len(prs) + 1
+		}
+		send(map[string]any{"node": map[string]any{"id": fmt.Sprintf("I_%d", i.Number), "repository": repo, "closedByPullRequestsReferences": page}})
+		return
+	}
 	if strings.Contains(in.Query, "projectItems(") {
 		items := []any{}
 		if i.ItemID != "" {

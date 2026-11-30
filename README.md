@@ -423,3 +423,12 @@ custom fields. They support dry-run, stable external IDs, explicit
 repository authorization and partial failure recovery; the generic
 batch tool remains read-only. See [synchronization and batch contracts](docs/github-sync.md).
 Ordinary issue, PR and CI operations remain with the GitHub plugin.
+
+## Project workflow, task selection and progress
+
+Use github_project_summary for bounded, leaf-based progress and parent
+rollups; github_project_next_tasks for priority-ordered dependency-qualified
+work; and github_project_transition for server-configured status changes.
+These complement the GitHub plugin's issue, PR and CI tools, not replace
+them. Configure the real project status options, workflow edges and evidence
+fields before use. See [workflow configuration and tool contracts](docs/github-workflow.md).

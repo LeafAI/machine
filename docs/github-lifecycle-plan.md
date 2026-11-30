@@ -19,7 +19,7 @@ Audit performed 2026-11-30 against the actual connected GitHub plugin inventory 
 | Organization issue types and issue type assignment | Runner | fetch rejects /orgs/{org}/issue-types; create_issue/update_issue schemas lack type assignment. |
 | Existing GitHub Projects v2 tools | Runner | No equivalent plugin project tools. |
 | Project sync, task group creation, batch | Runner (Phase 2A) | Compound operations, internal API helpers only; no standalone issue CRUD.
-| Project summary, task selection and workflow transitions | Runner (planned) | Dependency/PR evidence and configurable lifecycle rules. | |
+| Project summary, task selection and workflow transitions | Runner (Phase 2B) | Dependency/PR evidence and server-configured lifecycle rules. |
 | Project configuration | Runner (planned) | Expose documented operations only after API verification; unsupported operations omitted. |
 | Label definitions and milestones | Runner candidates (planned) | fetch rejected /repos/{owner}/{repo}/labels and /milestones in the audit. Plugin already assigns labels and milestones to issues. |
 | Organization issue-type definition management | Runner candidate (planned) | No plugin mutation tool; admin permissions and documented endpoints required. |
@@ -48,7 +48,7 @@ Each increment requires focused changes, mock tests, documentation, formatting, 
 
 ## Tool contract inventory
 
-Phase 1 contracts are documented in [GitHub WBS](github-wbs.md); Phase 2A sync, compound task creation and batch are documented in [project synchronization](github-sync.md). The existing ten project tools retain their schemas. Other entries in phases 2–5 remain proposals; verify the current plugin and GitHub API before each increment.
+Phase 1 contracts are documented in [GitHub WBS](github-wbs.md); Phase 2A sync, compound task creation and batch are documented in [project synchronization](github-sync.md). Phase 2B summary, task selection and validated transitions are documented in [project workflow](github-workflow.md). The existing ten project tools retain their schemas. Remaining project configuration and classification operations are proposals; verify the current plugin and GitHub API before each increment.
 
 | Tool | Phase | Contract |
 |---|---|---|
@@ -71,9 +71,9 @@ Phase 1 contracts are documented in [GitHub WBS](github-wbs.md); Phase 2A sync, 
 | github_project_sync | 2A implemented | organization/owner, project_number, repository, mode, dry_run, nested items with external_id, fields and dependencies -> per-item results |
 | github_project_create_tasks | 2A implemented | structured groups with project, hierarchy, dependencies and fields; share sync engine, not simple CRUD |
 | github_project_batch_update | 2A implemented | typed operations with ID, dependencies, dry_run -> per-operation outcomes |
-| github_project_summary | 2/5 | project ref, workflow mapping, bounded scope -> status, blockers and leaf progress |
-| github_project_next_tasks | 2/5 | project ref, status/priority mappings, assignee, iteration, milestone -> eligible tasks and exclusions |
-| github_project_transition | 2/5 | item, expected status, target, configurable rules, acceptance evidence -> confirmed transition or reasons |
+| github_project_summary | 2B | project ref, optional repository, max_items -> qualified leaf progress, blockers, native parent rollups and completeness |
+| github_project_next_tasks | 2B | project ref, optional repository/max_items, limit, assignee, iteration, milestone -> eligible tasks and exclusions |
+| github_project_transition | 2B | project ref, issue ref, expected_status, target_status, dry_run, optional completion_notes -> confirmed transition or reasons; server-side workflow policy |
 | github_project_create | 3 | organization, title -> project |
 | github_project_copy | 3 | source project ref, target org, title -> project |
 | github_project_create_field | 3 | name, data type, options -> field |
@@ -101,7 +101,7 @@ For task selection, require complete blocker evidence and leaf hierarchy informa
 
 1. Runner inspects project, WBS and dependencies.
 2. Runner synchronizes the inventory (implemented) and selects an eligible task (planned).
-3. Runner transitions project status (planned).
+3. Runner transitions project status using its configured workflow policy.
 4. GitHub plugin fetches issue details; Runner local tools implement.
 5. GitHub plugin creates PR, inspects checks/reviews, and merges subject to repository protections.
 6. GitHub plugin updates/closes the implementation issue.

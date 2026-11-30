@@ -32,12 +32,15 @@ func registerNative[I,O any](server *mcp.Server,start Config,path string,slots c
   // Registration is fixed until restart; enforce startup allowlist in batches.
   c.Tools=start.Tools
   ctx,cancel:=context.WithTimeout(ctx,time.Duration(c.TimeoutSeconds)*time.Second);defer cancel()
-  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name)||isGitHubSyncTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
+  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name)||isGitHubSyncTool(name)||isGitHubWorkflowTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
   return &mcp.CallToolResult{},out,nil
  })
 }
 func registerNativeTools(server *mcp.Server,c Config,path string,slots chan struct{},calls *callLogger){
  notifier:=newNotifier(calls)
+ registerNative(server,c,path,slots,calls,"github_project_summary","Calculate bounded issue-only project progress, blockers, parent and planning group statistics with completeness evidence.",githubProjectWorkflowSummary)
+ registerNative(server,c,path,slots,calls,"github_project_next_tasks","Select dependency-qualified ready leaf tasks using configured project workflow, priority and assignment filters; refuse incomplete scans.",githubProjectNextTasks)
+ registerNative(server,c,path,slots,calls,"github_project_transition","Validate a configured project workflow transition against expected status, dependency and completion evidence; supports dry run.",githubProjectTransition)
  registerNative(server,c,path,slots,calls,"github_project_batch_update","Execute an explicit dependency-ordered batch of project item attachments, field updates, archive/restore/remove operations. Supports dry run and structured partial results.",githubProjectBatchUpdate)
  registerNative(server,c,path,slots,calls,"github_project_sync","Reconcile a bounded roadmap with repository issues, project membership, hierarchy, dependencies and custom fields. Stable external IDs and dry-run supported.",githubProjectSync)
  registerNative(server,c,path,slots,calls,"github_project_create_tasks","Create missing repository-backed tasks with project membership, hierarchy, dependencies and custom fields; preserve existing issue properties.",githubProjectCreateTasks)
