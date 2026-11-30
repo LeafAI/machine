@@ -18,7 +18,8 @@ Audit performed 2026-11-30 against the actual connected GitHub plugin inventory 
 | Native relationship mutation and cycle validation | Runner | No plugin mutation tools for sub-issues or issue dependencies; fetch is GET-only. |
 | Organization issue types and issue type assignment | Runner | fetch rejects /orgs/{org}/issue-types; create_issue/update_issue schemas lack type assignment. |
 | Existing GitHub Projects v2 tools | Runner | No equivalent plugin project tools. |
-| Project sync, task group creation, batch, summary and transitions | Runner (planned) | Compound operations, internal API helpers only; no standalone issue CRUD. |
+| Project sync, task group creation, batch | Runner (Phase 2A) | Compound operations, internal API helpers only; no standalone issue CRUD.
+| Project summary, task selection and workflow transitions | Runner (planned) | Dependency/PR evidence and configurable lifecycle rules. | |
 | Project configuration | Runner (planned) | Expose documented operations only after API verification; unsupported operations omitted. |
 | Label definitions and milestones | Runner candidates (planned) | fetch rejected /repos/{owner}/{repo}/labels and /milestones in the audit. Plugin already assigns labels and milestones to issues. |
 | Organization issue-type definition management | Runner candidate (planned) | No plugin mutation tool; admin permissions and documented endpoints required. |
@@ -28,7 +29,7 @@ Audit performed 2026-11-30 against the actual connected GitHub plugin inventory 
 
 The merged Projects v2 implementation has ten opt-in native tools, a server-side PAT (private YAML or MACHINE_GITHUB_PAT), organization allowlist, optional MCP authentication, per-call config reload, fixed GraphQL endpoint, bounded responses, pagination, and shared MCP concurrency/audit logging. Existing project-only configurations stay valid.
 
-Phase 1 extends the same GitHub client with a bounded REST transport, typed resource identity validation and structured errors; explicit repository allowlist and separate destructive permission apply to the new WBS tools. It reuses native MCP registration and output-log suppression. Existing Projects v2 tools retain their organization-scoped contract; repository-scoped enforcement for project-linked content must be implemented when expanding compound project tools. Do not configure a broad PAT assuming the new WBS allowlist also restricts every legacy project operation.
+Phase 1 extends the same GitHub client with a bounded REST transport, typed resource identity validation and structured errors; explicit repository allowlist and separate destructive permission apply to the new WBS tools. It reuses native MCP registration and output-log suppression. Phase 2A extends repository-scoped enforcement to linked content when repositories is configured; mixed-scope pages fail closed. Existing project-only configurations without repositories retain their historical organization scope. Do not configure a broad PAT assuming the allowlist is a sandbox for shell or filesystem access.
 
 Shared service design: fixed REST/GraphQL hosts, PAT authentication, per-operation authorization, typed resource identity, bounded pagination/timeouts, read-only retries, sanitized errors, and state reconciliation for mutations. MCP handlers should be thin. No CLI or shell delegation, no direct invocation of other plugins.
 
@@ -47,7 +48,7 @@ Each increment requires focused changes, mock tests, documentation, formatting, 
 
 ## Tool contract inventory
 
-Current Phase 1 contracts are documented in [GitHub WBS](github-wbs.md). The existing ten project tools retain their existing schemas. All entries in phases 2–5 are proposals, not claims of implementation; verify the current plugin and GitHub API before each increment.
+Phase 1 contracts are documented in [GitHub WBS](github-wbs.md); Phase 2A sync, compound task creation and batch are documented in [project synchronization](github-sync.md). The existing ten project tools retain their schemas. Other entries in phases 2–5 remain proposals; verify the current plugin and GitHub API before each increment.
 
 | Tool | Phase | Contract |
 |---|---|---|
@@ -67,9 +68,9 @@ Current Phase 1 contracts are documented in [GitHub WBS](github-wbs.md). The exi
 | github_issue_manage_dependency | 1 | repository, number, target ref, direction, action -> confirmed relation |
 | github_issue_types | 1 | organization -> types |
 | github_issue_set_type | 1 | repository, number, type_name or clear -> confirmed type |
-| github_project_sync | 2 | organization/owner, project_number, repository, mode, dry_run, nested items with external_id, fields and dependencies -> per-item results |
-| github_project_create_tasks | 2 | structured groups with project, hierarchy, dependencies and fields; share sync engine, not simple CRUD |
-| github_project_batch_update | 2 | typed operations with ID, dependencies, dry_run -> per-operation outcomes |
+| github_project_sync | 2A implemented | organization/owner, project_number, repository, mode, dry_run, nested items with external_id, fields and dependencies -> per-item results |
+| github_project_create_tasks | 2A implemented | structured groups with project, hierarchy, dependencies and fields; share sync engine, not simple CRUD |
+| github_project_batch_update | 2A implemented | typed operations with ID, dependencies, dry_run -> per-operation outcomes |
 | github_project_summary | 2/5 | project ref, workflow mapping, bounded scope -> status, blockers and leaf progress |
 | github_project_next_tasks | 2/5 | project ref, status/priority mappings, assignee, iteration, milestone -> eligible tasks and exclusions |
 | github_project_transition | 2/5 | item, expected status, target, configurable rules, acceptance evidence -> confirmed transition or reasons |
@@ -99,7 +100,7 @@ For task selection, require complete blocker evidence and leaf hierarchy informa
 ## Cross-plugin workflow
 
 1. Runner inspects project, WBS and dependencies.
-2. Runner synchronizes the inventory and selects an eligible task (planned).
+2. Runner synchronizes the inventory (implemented) and selects an eligible task (planned).
 3. Runner transitions project status (planned).
 4. GitHub plugin fetches issue details; Runner local tools implement.
 5. GitHub plugin creates PR, inspects checks/reviews, and merges subject to repository protections.

@@ -413,3 +413,13 @@ See [WBS tool contracts and configuration](docs/github-wbs.md) and the
 [capability comparison and implementation roadmap](docs/github-lifecycle-plan.md).
 New repository operations require explicit github_projects.repositories.
 Existing project-only configurations stay compatible.
+
+## GitHub project synchronization and batches
+
+The compound tools github_project_sync, github_project_create_tasks and
+github_project_batch_update reconcile structured task inventories with
+native repository issues, project membership, WBS, dependencies and
+custom fields. They support dry-run, stable external IDs, explicit
+repository authorization and partial failure recovery; the generic
+batch tool remains read-only. See [synchronization and batch contracts](docs/github-sync.md).
+Ordinary issue, PR and CI operations remain with the GitHub plugin.
