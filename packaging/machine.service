@@ -6,7 +6,7 @@ ConditionPathExists=%h/.config/machine.yaml
 Type=simple
 ExecStart=/usr/bin/machine
 WorkingDirectory=%h
-Restart=on-failure
+Restart=always
 RestartSec=5s
 UMask=0077
 
