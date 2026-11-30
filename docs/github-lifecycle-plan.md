@@ -109,3 +109,10 @@ For task selection, require complete blocker evidence and leaf hierarchy informa
 7. Runner reconciles project status and parent progress.
 
 A GitHub plugin denial must not cause an automatic switch to the Runner PAT. Each component must be used intentionally under its own permissions.
+
+## Final integration acceptance
+
+The implementation phases are merged. The
+[live acceptance procedure](github-live-acceptance.md) documents the
+opt-in disposable-target test and manual cross-plugin PR/CI sequence.
+Mock integration and normal CI do not imply live acceptance has passed.
