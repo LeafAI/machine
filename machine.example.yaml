@@ -74,3 +74,8 @@ tunnel:
 #   pat: "github_pat_REPLACE_WITH_REAL_TOKEN"
 #   organizations: [LeafAI]
 #   allow_write: false
+#   repositories: [LeafAI/apexes]  # required for new repository WBS tools
+#   allow_destructive: false       # allow unlinking sub-issues/dependencies
+# Add desired WBS tools to tools.enabled:
+# github_issue_subissues, github_issue_manage_subissue, github_issue_dependencies,
+# github_issue_manage_dependency, github_issue_types, github_issue_set_type

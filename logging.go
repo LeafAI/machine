@@ -136,7 +136,7 @@ func(l *callLogger) beginWithID(name string,in any,callID string)func(bool,strin
  
  return func(ok bool,details string,output ...any){
   level:=slog.LevelInfo;status:="ok";if !ok{level=slog.LevelWarn;status="error"}
-  if len(output)>0&&!isGitHubProjectTool(name){details+=l.output(output[0])}
+  if len(output)>0&&!isGitHubTool(name){details+=l.output(output[0])}
   l.callLine(level,id,name,">",fmt.Sprintf(" %s %s call_id=%s%s",status,time.Since(start).Round(time.Millisecond),callID,details))
  }
 }

@@ -16,9 +16,11 @@ import (
 )
 
 type GitHubProjectConfig struct {
-	PAT           string   `yaml:"pat"`
-	Organizations []string `yaml:"organizations"`
-	AllowWrite    bool     `yaml:"allow_write"`
+	PAT              string   `yaml:"pat"`
+	Organizations    []string `yaml:"organizations"`
+	AllowWrite       bool     `yaml:"allow_write"`
+	Repositories     []string `yaml:"repositories"`
+	AllowDestructive bool     `yaml:"allow_destructive"`
 }
 
 var githubPATPattern = regexp.MustCompile("^(ghp_|github_pat_)[A-Za-z0-9_]+$")
@@ -57,7 +59,7 @@ func (c GitHubProjectConfig) validate() error {
 			return errors.New("invalid github_projects organization")
 		}
 	}
-	return nil
+	return c.validateRepositories()
 }
 func (c GitHubProjectConfig) authorize(org string, write bool) error {
 	if err := c.validate(); err != nil {
