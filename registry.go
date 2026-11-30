@@ -32,12 +32,23 @@ func registerNative[I,O any](server *mcp.Server,start Config,path string,slots c
   // Registration is fixed until restart; enforce startup allowlist in batches.
   c.Tools=start.Tools
   ctx,cancel:=context.WithTimeout(ctx,time.Duration(c.TimeoutSeconds)*time.Second);defer cancel()
-  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name)||isGitHubSyncTool(name)||isGitHubWorkflowTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
+  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name)||isGitHubSyncTool(name)||isGitHubWorkflowTool(name)||isGitHubAdminTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
   return &mcp.CallToolResult{},out,nil
  })
 }
 func registerNativeTools(server *mcp.Server,c Config,path string,slots chan struct{},calls *callLogger){
  notifier:=newNotifier(calls)
+ registerNative(server,c,path,slots,calls,"github_project_create","Create an organization Projects V2 project, optionally link an authorized repository; guards ambiguous creation retries.",githubProjectCreate)
+ registerNative(server,c,path,slots,calls,"github_project_copy","Copy authorized project configuration with optional same-organization drafts; guards duplicate creation.",githubProjectCopy)
+ registerNative(server,c,path,slots,calls,"github_project_create_field","Create a supported custom field with select options or iteration configuration.",githubProjectCreateField)
+ registerNative(server,c,path,slots,calls,"github_project_edit_field","Rename a custom field or replace select options preserving stable option IDs.",githubProjectEditField)
+ registerNative(server,c,path,slots,calls,"github_project_delete_field","Delete an authorized custom field; requires destructive authorization and confirmation.",githubProjectDeleteField)
+ registerNative(server,c,path,slots,calls,"github_project_convert_draft","Convert a draft project item into an issue in an explicitly authorized repository.",githubProjectConvertDraft)
+ registerNative(server,c,path,slots,calls,"github_project_views","List project views and supported visible-field configuration with cursor pagination.",githubProjectViews)
+ registerNative(server,c,path,slots,calls,"github_project_manage_view","Create, edit or delete a view using documented GitHub view configuration fields.",githubProjectManageView)
+ registerNative(server,c,path,slots,calls,"github_project_status_update","Publish or list project status updates; guards ambiguous publication retries.",githubProjectStatusUpdate)
+ registerNative(server,c,path,slots,calls,"github_project_manage_repository","Link, unlink or list explicitly authorized project repositories.",githubProjectManageRepository)
+ registerNative(server,c,path,slots,calls,"github_project_manage_iteration","Replace iteration configuration preserving existing IDs; destructive removal requires confirmation.",githubProjectManageIteration)
  registerNative(server,c,path,slots,calls,"github_project_summary","Calculate bounded issue-only project progress, blockers, parent and planning group statistics with completeness evidence.",githubProjectWorkflowSummary)
  registerNative(server,c,path,slots,calls,"github_project_next_tasks","Select dependency-qualified ready leaf tasks using configured project workflow, priority and assignment filters; refuse incomplete scans.",githubProjectNextTasks)
  registerNative(server,c,path,slots,calls,"github_project_transition","Validate a configured project workflow transition against expected status, dependency and completion evidence; supports dry run.",githubProjectTransition)

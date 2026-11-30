@@ -96,3 +96,12 @@ tunnel:
 #       transitions:
 #         - {from: Ready, to: In progress}
 # See docs/github-workflow.md for all policy fields and completion gates.
+
+# Optional Projects V2 administration tools (organization-scoped PAT):
+# github_project_create, github_project_copy, github_project_create_field,
+# github_project_edit_field, github_project_delete_field, github_project_convert_draft,
+# github_project_views, github_project_manage_view, github_project_status_update,
+# github_project_manage_repository, github_project_manage_iteration
+# Repository-linked operations require github_projects.repositories.
+# Configuration deletions, option/iteration removal and unlink require
+# allow_destructive: true plus confirm=true in the individual request.

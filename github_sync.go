@@ -184,13 +184,14 @@ func syncSameStrings(a, b []string) bool {
 }
 
 type GitHubSyncField struct {
-	Field     string   `json:"field" jsonschema:"Field ID or exact case-insensitive name"`
-	Option    *string  `json:"option,omitempty" jsonschema:"Single select option ID or name"`
-	Text      *string  `json:"text,omitempty"`
-	Number    *float64 `json:"number,omitempty"`
-	Date      *string  `json:"date,omitempty"`
-	Iteration *string  `json:"iteration,omitempty" jsonschema:"Iteration ID or title"`
-	Clear     bool     `json:"clear,omitempty"`
+	Field     string    `json:"field" jsonschema:"Field ID or exact case-insensitive name"`
+	Option    *string   `json:"option,omitempty" jsonschema:"Single select option ID or name"`
+	Options   *[]string `json:"options,omitempty" jsonschema:"Multi-select option names or IDs; use clear to remove all"`
+	Text      *string   `json:"text,omitempty"`
+	Number    *float64  `json:"number,omitempty"`
+	Date      *string   `json:"date,omitempty"`
+	Iteration *string   `json:"iteration,omitempty" jsonschema:"Iteration ID or title"`
+	Clear     bool      `json:"clear,omitempty"`
 }
 type GitHubSyncTask struct {
 	ExternalID       string            `json:"external_id"`
@@ -1018,7 +1019,7 @@ func githubSyncInputSchema() map[string]any {
 		return m
 	}
 	field := object(map[string]any{
-		"field": stringType(), "option": stringType(), "text": stringType(),
+		"field": stringType(), "option": stringType(), "options": array(stringType(), 100), "text": stringType(),
 		"number": map[string]any{"type": "number"}, "date": stringType(), "iteration": stringType(),
 		"clear": map[string]any{"type": "boolean"},
 	}, "field")

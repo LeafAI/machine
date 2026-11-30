@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -201,9 +202,7 @@ func (p GitHubProjectPage) vars() (map[string]any, error) {
 const githubProjectSummary = "id number title url closed public shortDescription"
 const githubPageInfo = "pageInfo { hasNextPage endCursor } totalCount"
 const githubFieldIdentity = "... on ProjectV2FieldCommon { id name dataType }"
-const githubProjectFieldSelection = "__typename " + githubFieldIdentity + `
-	... on ProjectV2SingleSelectField { options { id name } }
-	... on ProjectV2IterationField { configuration { iterations { id title startDate duration } completedIterations { id title startDate duration } } }`
+const githubProjectFieldSelection = adminFieldSelection
 const githubItemSelection = `id type isArchived content {
 	__typename
 	... on DraftIssue { id title }
@@ -215,6 +214,7 @@ const githubFieldValueSelection = `__typename
 	... on ProjectV2ItemFieldNumberValue { number field { ` + githubFieldIdentity + ` } }
 	... on ProjectV2ItemFieldDateValue { date field { ` + githubFieldIdentity + ` } }
 	... on ProjectV2ItemFieldSingleSelectValue { name optionId field { ` + githubFieldIdentity + ` } }
+ ... on ProjectV2ItemFieldMultiSelectValue { options { id name } field { ` + githubFieldIdentity + ` } }
 	... on ProjectV2ItemFieldIterationValue { title iterationId startDate duration field { ` + githubFieldIdentity + ` } }`
 
 func (g githubProjectClient) project(ctx context.Context, ref GitHubProjectRef, write bool) (map[string]any, error) {
@@ -466,14 +466,15 @@ func githubProjectCreateDraft(ctx context.Context, c Config, in GitHubProjectDra
 
 type GitHubProjectFieldUpdateInput struct {
 	GitHubProjectRef
-	ItemID               string   `json:"item_id"`
-	FieldID              string   `json:"field_id"`
-	Text                 *string  `json:"text,omitempty"`
-	Number               *float64 `json:"number,omitempty"`
-	Date                 *string  `json:"date,omitempty" jsonschema:"YYYY-MM-DD"`
-	SingleSelectOptionID *string  `json:"single_select_option_id,omitempty"`
-	IterationID          *string  `json:"iteration_id,omitempty"`
-	Clear                bool     `json:"clear,omitempty"`
+	ItemID               string    `json:"item_id"`
+	FieldID              string    `json:"field_id"`
+	Text                 *string   `json:"text,omitempty"`
+	Number               *float64  `json:"number,omitempty"`
+	Date                 *string   `json:"date,omitempty" jsonschema:"YYYY-MM-DD"`
+	SingleSelectOptionID *string   `json:"single_select_option_id,omitempty"`
+	MultiSelectOptionIDs *[]string `json:"multi_select_option_ids,omitempty"`
+	IterationID          *string   `json:"iteration_id,omitempty"`
+	Clear                bool      `json:"clear,omitempty"`
 }
 
 func (in GitHubProjectFieldUpdateInput) value() (map[string]any, error) {
@@ -498,6 +499,21 @@ func (in GitHubProjectFieldUpdateInput) value() (map[string]any, error) {
 			return nil, errors.New("invalid option ID")
 		}
 		v["singleSelectOptionId"] = *in.SingleSelectOptionID
+	}
+	if in.MultiSelectOptionIDs != nil {
+		ids := append([]string{}, (*in.MultiSelectOptionIDs)...)
+		if len(ids) < 1 || len(ids) > 100 {
+			return nil, errors.New("multi-select requires 1-100 option IDs; use clear=true to clear")
+		}
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if !githubID(id) || seen[id] {
+				return nil, errors.New("invalid or duplicate multi-select option ID")
+			}
+			seen[id] = true
+		}
+		sort.Strings(ids)
+		v["multiSelectOptionIds"] = ids
 	}
 	if in.IterationID != nil {
 		if !githubID(*in.IterationID) {
@@ -525,6 +541,25 @@ func githubProjectUpdateField(ctx context.Context, c Config, in GitHubProjectFie
 	}
 	if _, err = g.item(ctx, id, in.ItemID, GitHubProjectPage{}, false); err != nil {
 		return GitHubProjectOutput{}, err
+	}
+	if in.MultiSelectOptionIDs != nil {
+		defs, e := g.adminFields(ctx, in.GitHubProjectRef, id)
+		if e != nil {
+			return GitHubProjectOutput{}, e
+		}
+		f := adminFieldID(defs, in.FieldID)
+		if f == nil || f.DataType != "MULTI_SELECT" {
+			return GitHubProjectOutput{}, errors.New("multi-select field is not in selected project")
+		}
+		valid := map[string]bool{}
+		for _, o := range f.MultiOptions {
+			valid[o.ID] = true
+		}
+		for _, oid := range *in.MultiSelectOptionIDs {
+			if !valid[oid] {
+				return GitHubProjectOutput{}, errors.New("multi-select option is not in selected field")
+			}
+		}
 	}
 	input := map[string]any{"projectId": id, "itemId": in.ItemID, "fieldId": in.FieldID}
 	if in.Clear {

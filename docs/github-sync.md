@@ -289,3 +289,9 @@ sequence of opposing mutations (e.g. archive then restore) blindly.
   enforce configurable lifecycle transitions or PR evidence.
 - No automated test modifies a real repository/project. Live writes require
   a dedicated, explicitly opted-in test repository/project.
+
+### Multi-select fields (Phase 3)
+
+Specify {"field":"Tags","options":["Backend","Critical"]} in a task or batch
+field action. Names or IDs must resolve uniquely; selections are compared as
+a set and clear=true removes the value. See [project administration](github-project-admin.md).

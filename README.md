@@ -432,3 +432,12 @@ work; and github_project_transition for server-configured status changes.
 These complement the GitHub plugin's issue, PR and CI tools, not replace
 them. Configure the real project status options, workflow edges and evidence
 fields before use. See [workflow configuration and tool contracts](docs/github-workflow.md).
+
+## Projects V2 administration
+
+Runner includes native project creation/copy, custom field definitions,
+draft conversion, views, status reports, repository links and iteration
+configuration. Existing field inspection and assignment also support
+multi-select. Destructive configuration changes require explicit permission
+and confirmation; guarded creations use a private durable journal.
+See [project administration contracts, examples and recovery](docs/github-project-admin.md).
