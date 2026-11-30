@@ -401,3 +401,15 @@ state before retrying an ambiguous failure. Project tool output is not
 included in call-log previews, even if logging output is enabled.
 Shell and filesystem access by the same account is not a credential sandbox:
 use a dedicated unprivileged account and disable unrelated tools where possible.
+
+## GitHub WBS and dependencies
+
+Runner complements the existing GitHub plugin: standard issue, PR and CI
+operations stay with that plugin. The six native WBS tools add recursive
+hierarchy and leaf progress, native sub-issue and dependency mutations,
+combined blocker inspection, organization issue types and type assignment.
+
+See [WBS tool contracts and configuration](docs/github-wbs.md) and the
+[capability comparison and implementation roadmap](docs/github-lifecycle-plan.md).
+New repository operations require explicit github_projects.repositories.
+Existing project-only configurations stay compatible.

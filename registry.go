@@ -16,6 +16,7 @@ type ToolResponse[T any] struct {
  ToolCallID string `json:"tool_call_id,omitempty"`
  Result T `json:"result"`
  Error string `json:"error,omitempty"`
+ ErrorDetails *GitHubAPIError `json:"error_details,omitempty"`
 }
 type toolFunc[I,O any] func(context.Context,Config,I)(O,error)
 func registerNative[I,O any](server *mcp.Server,start Config,path string,slots chan struct{},calls *callLogger,name,description string,fn toolFunc[I,O]){
@@ -29,12 +30,18 @@ func registerNative[I,O any](server *mcp.Server,start Config,path string,slots c
   // Registration is fixed until restart; enforce startup allowlist in batches.
   c.Tools=start.Tools
   ctx,cancel:=context.WithTimeout(ctx,time.Duration(c.TimeoutSeconds)*time.Second);defer cancel()
-  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error()}
+  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
   return &mcp.CallToolResult{},out,nil
  })
 }
 func registerNativeTools(server *mcp.Server,c Config,path string,slots chan struct{},calls *callLogger){
  notifier:=newNotifier(calls)
+ registerNative(server,c,path,slots,calls,"github_issue_subissues","Inspect bounded recursive WBS, parent and leaf completion counts. Does not duplicate flat issue reads.",githubIssueSubissues)
+ registerNative(server,c,path,slots,calls,"github_issue_manage_subissue","Add, remove or reorder an authorized sub-issue; reconcile mutation results.",githubIssueManageSubissue)
+ registerNative(server,c,path,slots,calls,"github_issue_dependencies","Inspect both dependency directions and unresolved blockers on a page; incomplete pages cannot establish readiness.",githubIssueDependencies)
+ registerNative(server,c,path,slots,calls,"github_issue_manage_dependency","Add or remove a native dependency with cycle detection and state reconciliation.",githubIssueManageDependency)
+ registerNative(server,c,path,slots,calls,"github_issue_types","List available organization issue types.",githubIssueTypes)
+ registerNative(server,c,path,slots,calls,"github_issue_set_type","Set or clear an issue type by name; verify actual resulting type.",githubIssueSetType)
  registerNative(server,c,path,slots,calls,"github_project_list","List accessible Projects v2 in an allowed GitHub organization. Supports cursor pagination.",githubProjectList)
  registerNative(server,c,path,slots,calls,"github_project_get","Get an organization project by its project number.",githubProjectGet)
  registerNative(server,c,path,slots,calls,"github_project_fields","List project fields, IDs, select options and iterations with pagination.",githubProjectFields)
