@@ -640,7 +640,7 @@ func TestGitHubSyncConcurrentCreation(t *testing.T) {
 	}
 	a, b := <-results, <-results
 	if a.err != nil || b.err != nil || a.out.Created+b.out.Created != 1 || a.out.Unchanged+b.out.Unchanged != 1 || s.creates != 1 || s.attaches != 1 {
-		t.Fatalf("concurrent sync: %+v %+v", a, b)
+		t.Fatalf("concurrent sync: first=%+v error=%v; second=%+v error=%v", a.out, a.err, b.out, b.err)
 	}
 }
 

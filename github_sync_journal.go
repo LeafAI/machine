@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -19,9 +20,10 @@ import (
 // creation on the same Runner home, including across server restarts. A pending
 // creation with no matching remote marker is never automatically replayed.
 type syncJournal struct {
-	file   *os.File
-	states map[string]string
-	dry    bool
+	file    *os.File
+	states  map[string]string
+	dry     bool
+	release func()
 }
 
 const syncJournalLimit = 2 << 20
@@ -37,6 +39,51 @@ func syncPrivateInfo(st os.FileInfo, dir bool) bool {
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	return ok && owner.Uid == uint32(os.Geteuid())
 }
+
+// Serialize journal initialization and use within this process before
+// opening the filesystem lock. The flock still protects separate processes.
+// Different journal keys remain independent and waiters honor cancellation.
+type syncJournalGate struct {
+	token chan struct{}
+	refs  int
+}
+
+var syncJournalGates = struct {
+	sync.Mutex
+	gates map[string]*syncJournalGate
+}{gates: map[string]*syncJournalGate{}}
+
+func acquireSyncJournalGate(ctx context.Context, key string) (func(), error) {
+	syncJournalGates.Lock()
+	g := syncJournalGates.gates[key]
+	if g == nil {
+		g = &syncJournalGate{token: make(chan struct{}, 1)}
+		syncJournalGates.gates[key] = g
+	}
+	g.refs++
+	syncJournalGates.Unlock()
+	drop := func() {
+		syncJournalGates.Lock()
+		defer syncJournalGates.Unlock()
+		g.refs--
+		if g.refs == 0 {
+			delete(syncJournalGates.gates, key)
+		}
+	}
+	select {
+	case g.token <- struct{}{}:
+		if ctx.Err() != nil {
+			<-g.token
+			drop()
+			return nil, githubFailure("cancelled", "cancelled waiting for synchronization journal")
+		}
+		return func() { <-g.token; drop() }, nil
+	case <-ctx.Done():
+		drop()
+		return nil, githubFailure("cancelled", "cancelled waiting for synchronization journal")
+	}
+}
+
 func openSyncJournal(ctx context.Context, repo string, dry bool) (*syncJournal, error) {
 	j := &syncJournal{states: map[string]string{}, dry: dry}
 	home, err := os.UserHomeDir()
@@ -44,6 +91,19 @@ func openSyncJournal(ctx context.Context, repo string, dry bool) (*syncJournal, 
 		return nil, syncJournalError("cannot locate synchronization journal")
 	}
 	dir := filepath.Join(home, ".config", "machine-github-sync")
+	hash := sha256.Sum256([]byte(strings.ToLower(repo)))
+	name := hex.EncodeToString(hash[:]) + ".jsonl"
+	release, err := acquireSyncJournalGate(ctx, filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	j.release = release
+	success := false
+	defer func() {
+		if !success {
+			release()
+		}
+	}()
 	if !dry {
 		if err = os.MkdirAll(dir, 0700); err != nil {
 			return nil, syncJournalError("cannot create synchronization journal directory")
@@ -51,6 +111,7 @@ func openSyncJournal(ctx context.Context, repo string, dry bool) (*syncJournal, 
 	}
 	st, err := os.Lstat(dir)
 	if dry && errors.Is(err, os.ErrNotExist) {
+		success = true
 		return j, nil
 	}
 	if err != nil || !syncPrivateInfo(st, true) {
@@ -65,14 +126,13 @@ func openSyncJournal(ctx context.Context, repo string, dry bool) (*syncJournal, 
 	if err != nil || !syncPrivateInfo(actual, true) {
 		return nil, syncJournalError("synchronization journal directory identity changed")
 	}
-	hash := sha256.Sum256([]byte(strings.ToLower(repo)))
-	name := hex.EncodeToString(hash[:]) + ".jsonl"
 	flags := os.O_RDONLY
 	if !dry {
 		flags = os.O_RDWR | os.O_CREATE | os.O_APPEND
 	}
 	f, err := root.OpenFile(name, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if dry && errors.Is(err, os.ErrNotExist) {
+		success = true
 		return j, nil
 	}
 	if err != nil {
@@ -101,7 +161,7 @@ func openSyncJournal(ctx context.Context, repo string, dry bool) (*syncJournal, 
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
 			return nil, syncJournalError("cannot lock synchronization journal")
 		}
 		if !githubWait(ctx, 50*time.Millisecond) {
@@ -160,11 +220,17 @@ func openSyncJournal(ctx context.Context, repo string, dry bool) (*syncJournal, 
 		j.states[rec.ID] = rec.State
 	}
 	ok = true
+	success = true
 	return j, nil
 }
 func (j *syncJournal) close() {
 	if j.file != nil {
 		j.file.Close()
+		j.file = nil
+	}
+	if j.release != nil {
+		j.release()
+		j.release = nil
 	}
 }
 func (j *syncJournal) set(id, state string) error {

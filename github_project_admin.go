@@ -334,6 +334,8 @@ func adminCreateGuard(ctx context.Context, org, op, operationID string, input ma
 		key = []any{op, input["projectId"], strings.ToLower(githubString(input["name"]))}
 	case "convertProjectV2DraftIssueItemToIssue":
 		key = []any{op, input["itemId"]}
+	case "createLabel", "createMilestone", "createIssueType":
+		key = []any{op, input["scope"], strings.ToLower(githubString(input["name"]))}
 	case "createProjectV2StatusUpdate":
 		if operationID != "" {
 			key = []any{op, input["projectId"], operationID}

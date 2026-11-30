@@ -32,12 +32,15 @@ func registerNative[I,O any](server *mcp.Server,start Config,path string,slots c
   // Registration is fixed until restart; enforce startup allowlist in batches.
   c.Tools=start.Tools
   ctx,cancel:=context.WithTimeout(ctx,time.Duration(c.TimeoutSeconds)*time.Second);defer cancel()
-  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name)||isGitHubSyncTool(name)||isGitHubWorkflowTool(name)||isGitHubAdminTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
+  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name)||isGitHubSyncTool(name)||isGitHubWorkflowTool(name)||isGitHubAdminTool(name)||isGitHubClassificationTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
   return &mcp.CallToolResult{},out,nil
  })
 }
 func registerNativeTools(server *mcp.Server,c Config,path string,slots chan struct{},calls *callLogger){
  notifier:=newNotifier(calls)
+ registerNative(server,c,path,slots,calls,"github_label_manage","List/get and create/edit/delete repository label definitions; no issue assignment.",githubLabelManage)
+ registerNative(server,c,path,slots,calls,"github_milestone_manage","List/get and create/edit/close/reopen/delete repository milestone definitions; no issue assignment.",githubMilestoneManage)
+ registerNative(server,c,path,slots,calls,"github_issue_type_manage","Create/edit/enable/disable/delete organization issue type definitions; list via github_issue_types.",githubIssueTypeManage)
  registerNative(server,c,path,slots,calls,"github_project_create","Create an organization Projects V2 project, optionally link an authorized repository; guards ambiguous creation retries.",githubProjectCreate)
  registerNative(server,c,path,slots,calls,"github_project_copy","Copy authorized project configuration with optional same-organization drafts; guards duplicate creation.",githubProjectCopy)
  registerNative(server,c,path,slots,calls,"github_project_create_field","Create a supported custom field with select options or iteration configuration.",githubProjectCreateField)
