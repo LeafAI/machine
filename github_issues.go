@@ -21,7 +21,9 @@ func isGitHubWBSTool(name string) bool {
 	}
 	return false
 }
-func isGitHubTool(name string) bool { return isGitHubProjectTool(name) || isGitHubWBSTool(name) }
+func isGitHubTool(name string) bool {
+	return isGitHubProjectTool(name) || isGitHubWBSTool(name) || isGitHubSyncTool(name)
+}
 
 // Internal issue identity and minimal metadata. Standard issue CRUD is owned
 // by the GitHub plugin; no standalone CRUD handler is registered here.

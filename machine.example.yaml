@@ -79,3 +79,6 @@ tunnel:
 # Add desired WBS tools to tools.enabled:
 # github_issue_subissues, github_issue_manage_subissue, github_issue_dependencies,
 # github_issue_manage_dependency, github_issue_types, github_issue_set_type
+# Compound project operations (explicit repository allowlist required):
+# github_project_sync, github_project_create_tasks, github_project_batch_update
+# See docs/github-sync.md for dry-run, stable IDs and journal recovery.
