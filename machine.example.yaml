@@ -111,3 +111,9 @@ tunnel:
 # Label/milestone tools require explicit github_projects.repositories.
 # Type definition changes require organization admin permissions on GitHub.
 # Deletion and disabling issue types require allow_destructive plus confirm.
+
+# Optional Phase 5 tool: github_project_reconcile (preview by default).
+# Workflow policy may set stale_after_days: 14 (0 disables).
+# Individual transitions can additionally require_successful_checks: true
+# and require_approved_review: true (both default false).
+# See docs/github-workflow.md for evidence and reconciliation limitations.

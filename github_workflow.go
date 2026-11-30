@@ -2,13 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 )
 
-var githubWorkflowTools = []string{"github_project_summary", "github_project_next_tasks", "github_project_transition"}
+var githubWorkflowTools = []string{"github_project_summary", "github_project_next_tasks", "github_project_transition", "github_project_reconcile"}
 
 func isGitHubWorkflowTool(name string) bool {
 	for _, n := range githubWorkflowTools {
@@ -25,10 +27,12 @@ type GitHubWorkflowStatus struct {
 	Category string `yaml:"category"`
 }
 type GitHubWorkflowRule struct {
-	From              string `yaml:"from"`
-	To                string `yaml:"to"`
-	RequireAcceptance bool   `yaml:"require_acceptance"`
-	RequireMergedPR   bool   `yaml:"require_merged_pr"`
+	From                    string `yaml:"from"`
+	To                      string `yaml:"to"`
+	RequireAcceptance       bool   `yaml:"require_acceptance"`
+	RequireMergedPR         bool   `yaml:"require_merged_pr"`
+	RequireSuccessfulChecks bool   `yaml:"require_successful_checks"`
+	RequireApprovedReview   bool   `yaml:"require_approved_review"`
 }
 type GitHubWorkflowConfig struct {
 	Organization         string                 `yaml:"organization"`
@@ -41,6 +45,7 @@ type GitHubWorkflowConfig struct {
 	ExternalBlockerField string                 `yaml:"external_blocker_field"`
 	AcceptanceField      string                 `yaml:"acceptance_field"`
 	NotesField           string                 `yaml:"notes_field"`
+	StaleAfterDays       int                    `yaml:"stale_after_days"`
 	Transitions          []GitHubWorkflowRule   `yaml:"transitions"`
 }
 
@@ -66,6 +71,9 @@ func (c GitHubProjectConfig) validateWorkflows() error {
 				allowed = true
 				break
 			}
+		}
+		if w.StaleAfterDays < 0 || w.StaleAfterDays > 3650 {
+			return githubFailure("invalid_argument", "stale_after_days must be 0-3650")
 		}
 		if !allowed || w.ProjectNumber < 1 || w.ProjectNumber > 2147483647 || !workflowString(w.StatusField) || len(w.Statuses) == 0 || len(w.Statuses) > 50 || len(w.Transitions) > 200 || len(w.PriorityOrder) > 50 {
 			return githubFailure("invalid_argument", "invalid GitHub project workflow policy")
@@ -116,6 +124,8 @@ type resolvedWorkflow struct {
 	statusName                                      map[string]string
 	rules                                           map[string]GitHubWorkflowRule
 	doneAcceptance, donePR                          bool
+	doneChecks, doneReview                          bool
+	staleAfterDays                                  int
 	priority, iteration, blocker, acceptance, notes *syncFieldDefinition
 	priorityRank                                    map[string]int
 }
@@ -149,6 +159,7 @@ func (g githubProjectClient) workflow(ctx context.Context, ref GitHubProjectRef,
 	if cfg == nil {
 		return out, githubFailure("workflow_not_configured", "no server-side workflow policy configured for project")
 	}
+	out.staleAfterDays = cfg.StaleAfterDays
 	defs, e := g.syncFields(ctx, ref, pid)
 	if e != nil {
 		return out, e
@@ -179,7 +190,9 @@ func (g githubProjectClient) workflow(ctx context.Context, ref GitHubProjectRef,
 		out.rules[from+"\x00"+to] = r
 		if out.category[to] == "done" {
 			out.doneAcceptance = out.doneAcceptance || r.RequireAcceptance
-			out.donePR = out.donePR || r.RequireMergedPR
+			out.donePR = out.donePR || r.RequireMergedPR || r.RequireSuccessfulChecks || r.RequireApprovedReview
+			out.doneChecks = out.doneChecks || r.RequireSuccessfulChecks
+			out.doneReview = out.doneReview || r.RequireApprovedReview
 		}
 	}
 	for _, entry := range []struct {
@@ -317,6 +330,7 @@ func (g githubProjectClient) workflowItems(ctx context.Context, in GitHubWorkflo
 
 type workflowIssue struct {
 	GitHubIssueIdentity
+	UpdatedAt string                   `json:"updated_at"`
 	Assignees []string                 `json:"assignees"`
 	Milestone *GitHubWorkflowMilestone `json:"milestone,omitempty"`
 }
@@ -333,6 +347,7 @@ func (g githubProjectClient) workflowIssue(ctx context.Context, ref GitHubIssueR
 	}
 	var raw struct {
 		githubIssueWire
+		UpdatedAt string `json:"updated_at"`
 		Assignees []struct {
 			Login string `json:"login"`
 		} `json:"assignees"`
@@ -350,6 +365,7 @@ func (g githubProjectClient) workflowIssue(ctx context.Context, ref GitHubIssueR
 	}
 	out.GitHubIssueIdentity = i
 	out.Milestone = raw.Milestone
+	out.UpdatedAt = raw.UpdatedAt
 	for _, a := range raw.Assignees {
 		if a.Login == "" {
 			return out, githubFailure("invalid_response", "invalid issue assignee")
@@ -369,13 +385,22 @@ type GitHubWorkflowPR struct {
 	State          string `json:"state"`
 	Merged         bool   `json:"merged"`
 	ReviewDecision string `json:"review_decision,omitempty"`
+	HeadOID        string `json:"head_oid,omitempty"`
+	CheckState     string `json:"check_state,omitempty"`
 }
 
+func workflowValidOID(oid string) bool {
+	if len(oid) != 40 && len(oid) != 64 {
+		return false
+	}
+	_, e := hex.DecodeString(oid)
+	return e == nil
+}
 func (g githubProjectClient) workflowPRs(ctx context.Context, i GitHubIssueIdentity) ([]GitHubWorkflowPR, error) {
 	if e := g.config.authorizeRepository(i.Repository, false); e != nil {
 		return nil, e
 	}
-	const query = "query($id:ID!,$after:String){node(id:$id){... on Issue{id repository{nameWithOwner} closedByPullRequestsReferences(first:50,after:$after,includeClosedPrs:true){" + githubPageInfo + " nodes{id number state merged reviewDecision repository{nameWithOwner}}}}}}"
+	const query = "query($id:ID!,$after:String){node(id:$id){... on Issue{id repository{nameWithOwner} closedByPullRequestsReferences(first:50,after:$after,includeClosedPrs:true){" + githubPageInfo + " nodes{id number state merged reviewDecision headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{state}}}} repository{nameWithOwner}}}}}}"
 	out := []GitHubWorkflowPR{}
 	seen, cursors := map[string]bool{}, map[string]bool{}
 	cursor := ""
@@ -401,7 +426,18 @@ func (g githubProjectClient) workflowPRs(ctx context.Context, i GitHubIssueIdent
 					State          string  `json:"state"`
 					Merged         *bool   `json:"merged"`
 					ReviewDecision *string `json:"reviewDecision"`
-					Repository     struct {
+					HeadOID        string  `json:"headRefOid"`
+					Commits        struct {
+						Nodes []struct {
+							Commit struct {
+								OID    string `json:"oid"`
+								Rollup *struct {
+									State string `json:"state"`
+								} `json:"statusCheckRollup"`
+							} `json:"commit"`
+						} `json:"nodes"`
+					} `json:"commits"`
+					Repository struct {
 						Name string `json:"nameWithOwner"`
 					} `json:"repository"`
 				} `json:"nodes"`
@@ -430,7 +466,16 @@ func (g githubProjectClient) workflowPRs(ctx context.Context, i GitHubIssueIdent
 			if v.ReviewDecision != nil {
 				decision = *v.ReviewDecision
 			}
-			out = append(out, GitHubWorkflowPR{ID: v.ID, Repository: v.Repository.Name, Number: v.Number, State: v.State, Merged: *v.Merged, ReviewDecision: decision})
+			pr := GitHubWorkflowPR{ID: v.ID, Repository: v.Repository.Name, Number: v.Number, State: v.State, Merged: *v.Merged, ReviewDecision: decision, HeadOID: v.HeadOID}
+			// Only accept the rollup for the actual PR head, not an earlier
+			// successful commit or a merge commit from a different branch.
+			if workflowValidOID(v.HeadOID) && len(v.Commits.Nodes) == 1 && v.Commits.Nodes[0].Commit.OID == v.HeadOID && v.Commits.Nodes[0].Commit.Rollup != nil {
+				switch state := v.Commits.Nodes[0].Commit.Rollup.State; state {
+				case "SUCCESS", "FAILURE", "ERROR", "EXPECTED", "PENDING":
+					pr.CheckState = state
+				}
+			}
+			out = append(out, pr)
 		}
 		var next bool
 		cursor, next, e = syncNext(n.PRs.PageInfo, cursors)
@@ -470,6 +515,9 @@ type GitHubWorkflowTask struct {
 	EvidenceComplete  bool                     `json:"evidence_complete"`
 	ExternalBlocked   bool                     `json:"external_blocked"`
 	AcceptancePresent bool                     `json:"acceptance_present"`
+	IssueUpdatedAt    string                   `json:"issue_updated_at,omitempty"`
+	Stale             bool                     `json:"stale"`
+	Inconsistencies   []GitHubWorkflowReason   `json:"inconsistencies,omitempty"`
 	Leaf              bool                     `json:"leaf"`
 	Completed         bool                     `json:"completed"`
 	Eligible          bool                     `json:"eligible"`
@@ -529,6 +577,30 @@ func workflowMergedPR(t GitHubWorkflowTask) bool {
 		}
 	}
 	return false
+}
+
+// Completion evidence is scoped to native linked PRs. Every merged PR
+// must satisfy any configured check/review policy; one good PR cannot
+// conceal another merged PR with missing or failing evidence.
+func workflowPRQualified(t GitHubWorkflowTask, checks, review bool) bool {
+	if !workflowMergedPR(t) || workflowOpenPR(t) {
+		return false
+	}
+	for _, pr := range t.LinkedPRs {
+		if !pr.Merged {
+			continue
+		}
+		if checks && pr.CheckState != "SUCCESS" || review && pr.ReviewDecision != "APPROVED" {
+			return false
+		}
+	}
+	return true
+}
+func workflowDoneEvidence(t GitHubWorkflowTask, p resolvedWorkflow) bool {
+	return t.Issue.completed() && len(t.BlockedBy) == 0 && !t.ExternalBlocked && !workflowOpenPR(t) && (!p.doneAcceptance || t.AcceptancePresent) && (!p.donePR || workflowPRQualified(t, p.doneChecks, p.doneReview))
+}
+func (t *GitHubWorkflowTask) inconsistent(code, msg string) {
+	t.Inconsistencies = append(t.Inconsistencies, GitHubWorkflowReason{Code: code, Message: msg})
 }
 
 type workflowReader struct {
@@ -717,6 +789,7 @@ func (r *workflowReader) task(ctx context.Context, ref GitHubIssueRef, itemID, n
 	t.Issue = i.GitHubIssueIdentity
 	t.Assignees = i.Assignees
 	t.Milestone = i.Milestone
+	t.IssueUpdatedAt = i.UpdatedAt
 	if itemID == "" {
 		m, e := r.g.syncMembership(ctx, i.GitHubIssueIdentity, r.projectID)
 		if e != nil {
@@ -789,9 +862,29 @@ func (r *workflowReader) task(ctx context.Context, ref GitHubIssueRef, itemID, n
 		t.reason("work_in_progress", "an open linked pull request already exists")
 	}
 	t.Eligible = len(t.Reasons) == 0
-	t.Completed = t.Leaf && t.Category == "done" && i.completed() && len(t.BlockedBy) == 0 && !t.ExternalBlocked && !workflowOpenPR(t) && (!p.doneAcceptance || t.AcceptancePresent) && (!p.donePR || workflowMergedPR(t))
-	if t.Category == "done" && t.Leaf && !t.Completed {
-		t.reason("inconsistent_done", "Done status lacks completed issue or required completion evidence")
+	t.Completed = t.Leaf && t.Category == "done" && workflowDoneEvidence(t, p)
+	if t.Category == "" {
+		t.inconsistent("unmapped_status", "project status is absent or unmapped")
+	}
+	if t.Category == "done" && !workflowDoneEvidence(t, p) {
+		t.inconsistent("inconsistent_done", "Done status lacks completed issue or required evidence")
+		if t.Leaf {
+			t.reason("inconsistent_done", "Done status lacks completed issue or required completion evidence")
+		}
+	}
+	if i.State == "closed" && t.Category != "done" {
+		t.inconsistent("closed_issue_not_done", "closed issue has a non-Done project status; closure reason must be verified")
+	}
+	if t.Category == "ready" && workflowOpenPR(t) {
+		t.inconsistent("ready_with_open_pr", "ready task already has an open linked pull request")
+	}
+	if p.staleAfterDays > 0 && i.State == "open" && (t.Category == "in_progress" || t.Category == "in_review" || t.Category == "blocked") {
+		updated, e := time.Parse(time.RFC3339, i.UpdatedAt)
+		if e != nil || updated.After(time.Now().Add(time.Minute)) {
+			t.EvidenceComplete = false
+			return t, githubFailure("invalid_response", "issue activity timestamp unavailable or invalid")
+		}
+		t.Stale = time.Since(updated) >= time.Duration(p.staleAfterDays)*24*time.Hour
 	}
 	return t, nil
 }
@@ -823,11 +916,68 @@ type GitHubWorkflowGroup struct {
 	Total     int    `json:"total"`
 	Completed int    `json:"completed"`
 }
+type GitHubWorkflowQualifiedProgress struct {
+	LeafTasks         int      `json:"leaf_tasks"`
+	VerifiedLeaves    int      `json:"verified_leaves"`
+	CompletedLeaves   int      `json:"completed_leaves"`
+	UnverifiedLeaves  int      `json:"unverified_leaves"`
+	Complete          bool     `json:"complete"`
+	CompletionPercent *float64 `json:"completion_percent,omitempty"`
+}
+
+// Native hierarchy counts cover all descendants. Qualified counts only use
+// identity-matched evidence from this project snapshot; an absent/archived/
+// out-of-scope child is explicitly unverified, never counted as completed.
+func (r *workflowReader) qualifiedProgress(ctx context.Context, root GitHubIssueIdentity, tasks map[string]GitHubWorkflowTask) (GitHubWorkflowQualifiedProgress, error) {
+	out := GitHubWorkflowQualifiedProgress{}
+	seen := map[int64]bool{}
+	var walk func(GitHubIssueIdentity, int) error
+	walk = func(i GitHubIssueIdentity, depth int) error {
+		if depth > 8 || len(seen) >= 500 || seen[i.ID] {
+			return githubFailure("scan_incomplete", "invalid or oversized descendant hierarchy")
+		}
+		seen[i.ID] = true
+		children, e := r.childIssues(ctx, i.ref())
+		if e != nil {
+			return e
+		}
+		if len(children) == 0 && depth > 0 {
+			out.LeafTasks++
+			t, ok := tasks[i.ref().key()]
+			if !ok || !t.EvidenceComplete || !t.Leaf || t.Issue.ID != i.ID || t.Issue.NodeID != i.NodeID || t.Issue.State != i.State || t.Issue.completed() != i.completed() {
+				out.UnverifiedLeaves++
+				return nil
+			}
+			out.VerifiedLeaves++
+			if t.Completed {
+				out.CompletedLeaves++
+			}
+			return nil
+		}
+		for _, child := range children {
+			if e := walk(child, depth+1); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
+	if e := walk(root, 0); e != nil {
+		return out, e
+	}
+	out.Complete = out.UnverifiedLeaves == 0
+	if out.Complete && out.LeafTasks > 0 {
+		percent := float64(out.CompletedLeaves) * 100 / float64(out.LeafTasks)
+		out.CompletionPercent = &percent
+	}
+	return out, nil
+}
+
 type GitHubWorkflowParentProgress struct {
-	Issue       GitHubIssueIdentity    `json:"issue"`
-	Progress    GitHubWorkflowProgress `json:"native_descendant_progress"`
-	Outstanding []GitHubIssueRef       `json:"outstanding_descendants"`
-	Error       *GitHubAPIError        `json:"error,omitempty"`
+	Issue       GitHubIssueIdentity             `json:"issue"`
+	Progress    GitHubWorkflowProgress          `json:"native_descendant_progress"`
+	Outstanding []GitHubIssueRef                `json:"outstanding_descendants"`
+	Error       *GitHubAPIError                 `json:"error,omitempty"`
+	Qualified   GitHubWorkflowQualifiedProgress `json:"qualified_project_leaf_progress"`
 }
 type GitHubWorkflowSummaryOutput struct {
 	ProjectID                        string                         `json:"project_id,omitempty"`
@@ -845,6 +995,7 @@ type GitHubWorkflowSummaryOutput struct {
 	BlockedTasks                     int                            `json:"blocked_tasks"`
 	PullRequestsAwaitingVerification int                            `json:"pull_requests_awaiting_verification"`
 	InconsistentItems                int                            `json:"inconsistent_items"`
+	StaleItems                       int                            `json:"stale_items"`
 	CompletionPercent                *float64                       `json:"completion_percent,omitempty"`
 	ByMilestone                      []GitHubWorkflowGroup          `json:"by_milestone"`
 	ByIteration                      []GitHubWorkflowGroup          `json:"by_iteration"`
@@ -965,7 +1116,10 @@ func workflowSnapshot(ctx context.Context, c Config, in GitHubWorkflowScope) (Gi
 		if !t.EvidenceComplete {
 			continue
 		}
-		if t.Category == "done" && t.Leaf && !t.Completed || t.Category == "" || t.Issue.completed() && t.Category != "done" {
+		if t.Stale {
+			out.StaleItems++
+		}
+		if len(t.Inconsistencies) > 0 {
 			out.InconsistentItems++
 		}
 		if !t.Leaf {
@@ -986,8 +1140,12 @@ func workflowSnapshot(ctx context.Context, c Config, in GitHubWorkflowScope) (Gi
 					unfinished = pending
 				}
 			}
-			if t.Category == "done" && (x != nil || len(unfinished) > 0 || !t.Issue.completed() || len(t.BlockedBy) > 0 || t.ExternalBlocked || workflowOpenPR(t) || p.doneAcceptance && !t.AcceptancePresent || p.donePR && !workflowMergedPR(t)) {
-				out.InconsistentItems++
+			if t.Category == "done" && (x != nil || len(unfinished) > 0) {
+				if len(t.Inconsistencies) == 0 {
+					out.InconsistentItems++
+				}
+				t.inconsistent("children_incomplete", "Done parent has incomplete descendant evidence")
+				out.Tasks[len(out.Tasks)-1] = t
 			}
 			out.ByParent = append(out.ByParent, row)
 			continue
@@ -1005,7 +1163,7 @@ func workflowSnapshot(ctx context.Context, c Config, in GitHubWorkflowScope) (Gi
 		if t.Category == "blocked" || t.ExternalBlocked || len(t.BlockedBy) > 0 || workflowHasReason(t, "ancestor_blocked") {
 			out.BlockedTasks++
 		}
-		if workflowOpenPR(t) || (t.Category == "in_review" && !workflowMergedPR(t)) || (t.Category == "done" && p.donePR && !workflowMergedPR(t)) {
+		if workflowOpenPR(t) || (t.Category == "in_review" && !workflowPRQualified(t, p.doneChecks, p.doneReview)) || (t.Category == "done" && p.donePR && !workflowPRQualified(t, p.doneChecks, p.doneReview)) {
 			out.PullRequestsAwaitingVerification++
 		}
 		m := "unassigned"
@@ -1018,6 +1176,21 @@ func workflowSnapshot(ctx context.Context, c Config, in GitHubWorkflowScope) (Gi
 		}
 		workflowGroupAdd(milestones, m, t.Completed)
 		workflowGroupAdd(iterations, it, t.Completed)
+	}
+	byIssue := map[string]GitHubWorkflowTask{}
+	for _, t := range out.Tasks {
+		byIssue[t.Issue.ref().key()] = t
+	}
+	for n := range out.ByParent {
+		row := &out.ByParent[n]
+		qualified, e := r.qualifiedProgress(ctx, row.Issue, byIssue)
+		row.Qualified = qualified
+		if e != nil {
+			if row.Error == nil {
+				row.Error = githubErrorDetails(e, "qualified_descendant_progress")
+			}
+			out.Complete = false
+		}
 	}
 	out.RemainingTasks = out.TotalTasks - out.CompletedTasks
 	out.ByMilestone = workflowGroups(milestones)
@@ -1182,7 +1355,7 @@ func (r *workflowReader) verifyDescendants(ctx context.Context, root GitHubIssue
 			return e
 		}
 		p := r.policy
-		if !t.Issue.completed() || t.Category != "done" || len(t.BlockedBy) > 0 || t.ExternalBlocked || workflowOpenPR(t) || p.doneAcceptance && !t.AcceptancePresent || p.donePR && !workflowMergedPR(t) {
+		if t.Category != "done" || !workflowDoneEvidence(t, p) {
 			unfinished = append(unfinished, i.ref())
 		}
 		children, e := r.childIssues(ctx, i.ref())
@@ -1310,9 +1483,16 @@ func githubProjectTransition(ctx context.Context, c Config, in GitHubWorkflowTra
 	if (rule.RequireAcceptance || category == "done" && p.doneAcceptance) && !t.AcceptancePresent {
 		refuse("acceptance_missing", "configured acceptance evidence field is empty")
 	}
-	if (rule.RequireMergedPR || category == "done" && p.donePR) && (!workflowMergedPR(t) || workflowOpenPR(t)) {
+	if (rule.RequireMergedPR || rule.RequireSuccessfulChecks || rule.RequireApprovedReview || category == "done" && p.donePR) && (!workflowMergedPR(t) || workflowOpenPR(t)) {
 		refuse("pr_not_merged", "a merged linked pull request and no open linked PR are required")
 	}
+	if (rule.RequireSuccessfulChecks || category == "done" && p.doneChecks) && !workflowPRQualified(t, true, false) {
+		refuse("checks_unverified", "all merged linked PRs must have successful current-head check rollups and no open linked PR")
+	}
+	if (rule.RequireApprovedReview || category == "done" && p.doneReview) && !workflowPRQualified(t, false, true) {
+		refuse("review_unverified", "all merged linked PRs must have an approved review decision and no open linked PR")
+	}
+
 	if len(out.Reasons) > 0 {
 		return out, githubFailure(out.Reasons[0].Code, out.Reasons[0].Message)
 	}

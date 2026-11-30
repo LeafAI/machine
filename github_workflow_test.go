@@ -289,7 +289,7 @@ func TestGitHubWorkflowPolicyAndMCP(t *testing.T) {
 	}
 	defer session.Close()
 	list, e := session.ListTools(ctx, nil)
-	if e != nil || len(list.Tools) != 3 {
+	if e != nil || len(list.Tools) != len(githubWorkflowTools) {
 		t.Fatalf("tool registration: %+v %v", list, e)
 	}
 	result, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "github_project_next_tasks", Arguments: map[string]any{"organization": "LeafAI", "project_number": 1, "repository": "LeafAI/test"}})
@@ -301,4 +301,14 @@ func TestGitHubWorkflowPolicyAndMCP(t *testing.T) {
 	if e = json.Unmarshal(b, &out); e != nil || out.Error != "" || len(out.Result.Tasks) != 1 {
 		t.Fatalf("MCP result %s %v", b, e)
 	}
+	result, e = session.CallTool(ctx, &mcp.CallToolParams{Name: "github_project_reconcile", Arguments: map[string]any{"organization": "LeafAI", "project_number": 1, "repository": "LeafAI/test"}})
+	if e != nil || result == nil || result.IsError {
+		t.Fatalf("MCP reconcile: %v %v", result, e)
+	}
+	b, _ = json.Marshal(result.StructuredContent)
+	var reconciled ToolResponse[GitHubWorkflowReconcileOutput]
+	if e = json.Unmarshal(b, &reconciled); e != nil || reconciled.Error != "" || !reconciled.Result.DryRun || !reconciled.Result.Complete || reconciled.Result.Candidates != 0 {
+		t.Fatalf("MCP reconcile: %s %v", b, e)
+	}
+
 }
