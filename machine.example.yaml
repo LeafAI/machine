@@ -105,3 +105,9 @@ tunnel:
 # Repository-linked operations require github_projects.repositories.
 # Configuration deletions, option/iteration removal and unlink require
 # allow_destructive: true plus confirm=true in the individual request.
+
+# Optional classification definition tools:
+# github_label_manage, github_milestone_manage, github_issue_type_manage
+# Label/milestone tools require explicit github_projects.repositories.
+# Type definition changes require organization admin permissions on GitHub.
+# Deletion and disabling issue types require allow_destructive plus confirm.

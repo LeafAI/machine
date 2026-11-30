@@ -441,3 +441,13 @@ configuration. Existing field inspection and assignment also support
 multi-select. Destructive configuration changes require explicit permission
 and confirmation; guarded creations use a private durable journal.
 See [project administration contracts, examples and recovery](docs/github-project-admin.md).
+
+## Classification and planning definitions
+
+Use github_label_manage for repository label definitions,
+github_milestone_manage for milestone definitions, and
+github_issue_type_manage for organization issue type definitions.
+These fill gaps in the GitHub plugin; assigning labels/milestones
+to issues remains with that plugin. Existing github_issue_types
+and github_issue_set_type remain available.
+See [classification contracts, permissions and recovery](docs/github-classification.md).

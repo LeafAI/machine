@@ -22,7 +22,7 @@ func isGitHubWBSTool(name string) bool {
 	return false
 }
 func isGitHubTool(name string) bool {
-	return isGitHubProjectTool(name) || isGitHubWBSTool(name) || isGitHubSyncTool(name) || isGitHubWorkflowTool(name) || isGitHubAdminTool(name)
+	return isGitHubProjectTool(name) || isGitHubWBSTool(name) || isGitHubSyncTool(name) || isGitHubWorkflowTool(name) || isGitHubAdminTool(name) || isGitHubClassificationTool(name)
 }
 
 // Internal issue identity and minimal metadata. Standard issue CRUD is owned
@@ -54,6 +54,8 @@ type GitHubIssueType struct {
 	Name        string  `json:"name"`
 	Description *string `json:"description,omitempty"`
 	Enabled     *bool   `json:"is_enabled,omitempty"`
+	Color       *string `json:"color,omitempty"`
+	UpdatedAt   string  `json:"updated_at,omitempty"`
 }
 type GitHubIssueIdentity struct {
 	ID          int64            `json:"id"`
@@ -641,10 +643,12 @@ func (g githubProjectClient) issueTypes(ctx context.Context, org string) ([]GitH
 	if next || types == nil {
 		return nil, githubFailure("invalid_response", "incomplete issue type inventory")
 	}
+	seen := map[int64]bool{}
 	for _, t := range types {
-		if t.ID <= 0 || strings.TrimSpace(t.Name) == "" {
+		if seen[t.ID] || t.ID <= 0 || strings.TrimSpace(t.Name) == "" {
 			return nil, githubFailure("invalid_response", "invalid issue type identity")
 		}
+		seen[t.ID] = true
 	}
 	return types, nil
 }
