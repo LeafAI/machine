@@ -39,9 +39,10 @@ Organization type listing only needs the organization allowlist. Set
 allow_write false for read-only mode; relationship removals additionally
 require allow_destructive true. This is an explicit opt-in to unlink edges,
 not authorization to delete repository issues. Old project-only
-configurations remain valid; existing project tools retain their previous
-organization-scoped behavior. The new repository policy is not a sandbox
-for unrelated shell, filesystem or legacy project tools. Use a least-
+configurations without repositories remain valid. When repositories is configured,
+legacy project item reads and mutations also enforce repository scope; mixed-scope
+pages are refused. The repository policy is not a sandbox for unrelated shell
+or filesystem tools. Use a least-
 privilege PAT and enable only the operations required.
 
 For fine-grained PATs, select the repositories and grant Issues read/write

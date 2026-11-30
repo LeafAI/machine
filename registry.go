@@ -22,7 +22,9 @@ type toolFunc[I,O any] func(context.Context,Config,I)(O,error)
 func registerNative[I,O any](server *mcp.Server,start Config,path string,slots chan struct{},calls *callLogger,name,description string,fn toolFunc[I,O]){
  if !start.enabled(name){return}
  coordinators:=make(chan struct{},cap(slots))
- mcp.AddTool(server,&mcp.Tool{Name:name,Description:description},func(ctx context.Context,_ *mcp.CallToolRequest,in I)(result *mcp.CallToolResult,out ToolResponse[O],err error){
+ tool:=&mcp.Tool{Name:name,Description:description}
+ if name=="github_project_sync"||name=="github_project_create_tasks"{tool.InputSchema=githubSyncInputSchema()}
+ mcp.AddTool(server,tool,func(ctx context.Context,_ *mcp.CallToolRequest,in I)(result *mcp.CallToolResult,out ToolResponse[O],err error){
   callID:=newToolCallID();finish:=calls.beginWithID(name,in,callID);defer func(){out.ToolCallID=callID;finish(err==nil&&out.Error=="","",out)}()
   if err:=ctx.Err();err!=nil{return nil,out,err}
   if name!="batch"{select{case slots<-struct{}{}:defer func(){<-slots}();default:out.Error="tool concurrency limit reached";return &mcp.CallToolResult{},out,nil}}else{select{case coordinators<-struct{}{}:defer func(){<-coordinators}();default:out.Error="batch concurrency limit reached";return &mcp.CallToolResult{},out,nil};ctx=context.WithValue(ctx,batchSlotsKey{},slots);ctx=context.WithValue(ctx,batchLoggerKey{},calls)}
@@ -30,12 +32,18 @@ func registerNative[I,O any](server *mcp.Server,start Config,path string,slots c
   // Registration is fixed until restart; enforce startup allowlist in batches.
   c.Tools=start.Tools
   ctx,cancel:=context.WithTimeout(ctx,time.Duration(c.TimeoutSeconds)*time.Second);defer cancel()
-  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
+  out.Result,e=fn(ctx,c,in);if e!=nil{out.Error=e.Error();if isGitHubWBSTool(name)||isGitHubSyncTool(name)||isGitHubWorkflowTool(name){out.ErrorDetails=githubErrorDetails(e,name);out.Error=out.ErrorDetails.Message}}
   return &mcp.CallToolResult{},out,nil
  })
 }
 func registerNativeTools(server *mcp.Server,c Config,path string,slots chan struct{},calls *callLogger){
  notifier:=newNotifier(calls)
+ registerNative(server,c,path,slots,calls,"github_project_summary","Calculate bounded issue-only project progress, blockers, parent and planning group statistics with completeness evidence.",githubProjectWorkflowSummary)
+ registerNative(server,c,path,slots,calls,"github_project_next_tasks","Select dependency-qualified ready leaf tasks using configured project workflow, priority and assignment filters; refuse incomplete scans.",githubProjectNextTasks)
+ registerNative(server,c,path,slots,calls,"github_project_transition","Validate a configured project workflow transition against expected status, dependency and completion evidence; supports dry run.",githubProjectTransition)
+ registerNative(server,c,path,slots,calls,"github_project_batch_update","Execute an explicit dependency-ordered batch of project item attachments, field updates, archive/restore/remove operations. Supports dry run and structured partial results.",githubProjectBatchUpdate)
+ registerNative(server,c,path,slots,calls,"github_project_sync","Reconcile a bounded roadmap with repository issues, project membership, hierarchy, dependencies and custom fields. Stable external IDs and dry-run supported.",githubProjectSync)
+ registerNative(server,c,path,slots,calls,"github_project_create_tasks","Create missing repository-backed tasks with project membership, hierarchy, dependencies and custom fields; preserve existing issue properties.",githubProjectCreateTasks)
  registerNative(server,c,path,slots,calls,"github_issue_subissues","Inspect bounded recursive WBS, parent and leaf completion counts. Does not duplicate flat issue reads.",githubIssueSubissues)
  registerNative(server,c,path,slots,calls,"github_issue_manage_subissue","Add, remove or reorder an authorized sub-issue; reconcile mutation results.",githubIssueManageSubissue)
  registerNative(server,c,path,slots,calls,"github_issue_dependencies","Inspect both dependency directions and unresolved blockers on a page; incomplete pages cannot establish readiness.",githubIssueDependencies)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -16,11 +15,12 @@ import (
 )
 
 type GitHubProjectConfig struct {
-	PAT              string   `yaml:"pat"`
-	Organizations    []string `yaml:"organizations"`
-	AllowWrite       bool     `yaml:"allow_write"`
-	Repositories     []string `yaml:"repositories"`
-	AllowDestructive bool     `yaml:"allow_destructive"`
+	PAT              string                 `yaml:"pat"`
+	Organizations    []string               `yaml:"organizations"`
+	AllowWrite       bool                   `yaml:"allow_write"`
+	Repositories     []string               `yaml:"repositories"`
+	AllowDestructive bool                   `yaml:"allow_destructive"`
+	Workflows        []GitHubWorkflowConfig `yaml:"workflows"`
 }
 
 var githubPATPattern = regexp.MustCompile("^(ghp_|github_pat_)[A-Za-z0-9_]+$")
@@ -59,7 +59,10 @@ func (c GitHubProjectConfig) validate() error {
 			return errors.New("invalid github_projects organization")
 		}
 	}
-	return c.validateRepositories()
+	if e := c.validateRepositories(); e != nil {
+		return e
+	}
+	return c.validateWorkflows()
 }
 func (c GitHubProjectConfig) authorize(org string, write bool) error {
 	if err := c.validate(); err != nil {
@@ -105,6 +108,7 @@ func (g githubProjectClient) call(ctx context.Context, query string, vars map[st
 	if err != nil {
 		return nil, errors.New("invalid GitHub project request")
 	}
+	write := strings.HasPrefix(strings.TrimSpace(query), "mutation")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, githubProjectEndpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, errors.New("cannot construct GitHub request")
@@ -119,20 +123,20 @@ func (g githubProjectClient) call(ctx context.Context, query string, vars map[st
 	req.Header.Set("User-Agent", "LeafAI-machine")
 	res, err := g.http.Do(req)
 	if err != nil {
-		return nil, errors.New("GitHub request failed; check connectivity and verify mutation state before retrying")
+		return nil, githubTransportFailure(write, "transport_error")
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("GitHub API HTTP %d; check PAT permissions or rate limits", res.StatusCode)
+		return nil, githubHTTPFailure(res, write)
 	}
 	const limit = 4 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(raw) > limit {
-		return nil, errors.New("GitHub response unavailable or exceeds 4 MiB; reduce page size")
+		return nil, githubTransportFailure(write, "response_unavailable")
 	}
 	// Never propagate raw error bodies, headers or credentials. Even if GitHub
 	// echoes the token in JSON content, remove it before decoding.
-	raw = bytes.ReplaceAll(raw, []byte(token), []byte("[redacted]"))
+	raw = githubRedact(raw, token)
 	var result struct {
 		Data   map[string]any `json:"data"`
 		Errors []struct {
@@ -140,19 +144,30 @@ func (g githubProjectClient) call(ctx context.Context, query string, vars map[st
 		} `json:"errors"`
 	}
 	if err = json.Unmarshal(raw, &result); err != nil {
-		return nil, errors.New("invalid GitHub API response")
+		return nil, githubTransportFailure(write, "invalid_response")
 	}
 	if len(result.Errors) > 0 {
-		// GraphQL can return HTTP 200 and partial data with errors.
+		// GraphQL may return partial data after committing a mutation.
+		e := githubFailure("graphql_error", "GitHub GraphQL request rejected; check access, IDs and field types")
 		switch result.Errors[0].Type {
-		case "FORBIDDEN", "UNAUTHORIZED", "NOT_FOUND", "RATE_LIMITED", "INSUFFICIENT_SCOPES":
-			return nil, fmt.Errorf("GitHub GraphQL %s; check project access, PAT permissions and rate limits", result.Errors[0].Type)
-		default:
-			return nil, errors.New("GitHub GraphQL request rejected; check project IDs, field types and PAT permissions")
+		case "FORBIDDEN", "INSUFFICIENT_SCOPES":
+			e.Code = "permission_denied"
+		case "UNAUTHORIZED":
+			e.Code = "authentication_failed"
+		case "NOT_FOUND":
+			e.Code = "not_found_or_inaccessible"
+		case "RATE_LIMITED":
+			e.Code = "rate_limited"
+			e.Retryable = !write
 		}
+		if write {
+			e.Outcome = "uncertain"
+			e.Retryable = false
+		}
+		return nil, e
 	}
 	if result.Data == nil {
-		return nil, errors.New("GitHub returned no project data")
+		return nil, githubTransportFailure(write, "invalid_response")
 	}
 	return result.Data, nil
 }
@@ -192,8 +207,8 @@ const githubProjectFieldSelection = "__typename " + githubFieldIdentity + `
 const githubItemSelection = `id type isArchived content {
 	__typename
 	... on DraftIssue { id title }
-	... on Issue { id number title url issueState: state }
-	... on PullRequest { id number title url pullRequestState: state }
+	... on Issue { id number title url issueState: state repository{nameWithOwner} }
+	... on PullRequest { id number title url pullRequestState: state repository{nameWithOwner} }
 }`
 const githubFieldValueSelection = `__typename
 	... on ProjectV2ItemFieldTextValue { text field { ` + githubFieldIdentity + ` } }
@@ -279,7 +294,23 @@ func githubProjectFields(ctx context.Context, c Config, in GitHubProjectPageInpu
 	return newGitHubProjectClient(c.GitHubProjects).page(ctx, in, "fields", githubProjectFieldSelection)
 }
 func githubProjectItems(ctx context.Context, c Config, in GitHubProjectPageInput) (GitHubProjectOutput, error) {
-	return newGitHubProjectClient(c.GitHubProjects).page(ctx, in, "items", githubItemSelection+` fieldValues(first:10){ `+githubPageInfo+` nodes { `+githubFieldValueSelection+` } }`)
+	g := newGitHubProjectClient(c.GitHubProjects)
+	out, err := g.page(ctx, in, "items", githubItemSelection+` fieldValues(first:10){ `+githubPageInfo+` nodes { `+githubFieldValueSelection+` } }`)
+	if err != nil || len(g.config.Repositories) == 0 {
+		return out, err
+	}
+	nodes, ok := githubObject(out.Data["items"])["nodes"].([]any)
+	if !ok {
+		return GitHubProjectOutput{}, githubFailure("invalid_response", "missing project item list")
+	}
+	// Reject a mixed-scope page rather than leaking foreign repository data
+	// or silently returning an incomplete list as a full page.
+	for _, node := range nodes {
+		if err = g.authorizeProjectContent(githubObject(githubObject(node)["content"]), false, true); err != nil {
+			return GitHubProjectOutput{}, err
+		}
+	}
+	return out, nil
 }
 
 type GitHubProjectItemInput struct {
@@ -298,6 +329,9 @@ func (g githubProjectClient) item(ctx context.Context, projectID, itemID string,
 	}
 	v["id"] = itemID
 	query := "query($id:ID!){node(id:$id){... on ProjectV2Item {id project{id}}}}"
+	if len(g.config.Repositories) > 0 {
+		query = "query($id:ID!){node(id:$id){... on ProjectV2Item {id project{id} content{" + githubProjectContentIdentity + "}}}}"
+	}
 	if details {
 		query = "query($id:ID!,$first:Int!,$after:String){node(id:$id){... on ProjectV2Item {project{id} " + githubItemSelection + " fieldValues(first:$first,after:$after){" + githubPageInfo + " nodes{" + githubFieldValueSelection + "}}}}}"
 	} else {
@@ -311,6 +345,11 @@ func (g githubProjectClient) item(ctx context.Context, projectID, itemID string,
 	item := githubObject(d["node"])
 	if githubString(githubObject(item["project"])["id"]) != projectID {
 		return nil, errors.New("item does not belong to selected organization project")
+	}
+	if len(g.config.Repositories) > 0 {
+		if err = g.authorizeProjectContent(githubObject(item["content"]), !details, true); err != nil {
+			return nil, err
+		}
 	}
 	return item, nil
 }
@@ -330,7 +369,7 @@ func (g githubProjectClient) mutate(ctx context.Context, name, inputType, select
 	}
 	m := githubObject(d[name])
 	if m == nil {
-		return GitHubProjectOutput{}, errors.New("GitHub did not confirm project mutation")
+		return GitHubProjectOutput{}, syncUncertain("GitHub did not confirm project mutation")
 	}
 	return GitHubProjectOutput{Data: m}, nil
 }
@@ -351,17 +390,44 @@ func (g githubProjectClient) contentID(ctx context.Context, in GitHubProjectAddI
 		if !githubID(in.ContentID) {
 			return "", errors.New("invalid content_id")
 		}
+		if len(g.config.Repositories) > 0 {
+			d, e := g.call(ctx, "query($id:ID!){node(id:$id){"+githubProjectContentIdentity+"}}", map[string]any{"id": in.ContentID})
+			if e != nil {
+				return "", e
+			}
+			node := githubObject(d["node"])
+			if githubString(node["id"]) != in.ContentID {
+				return "", githubFailure("invalid_response", "content node identity mismatch")
+			}
+			if e = g.authorizeProjectContent(node, true, false); e != nil {
+				return "", e
+			}
+		}
 		return in.ContentID, nil
 	}
 	u, err := url.Parse(in.URL)
 	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !githubIssuePath.MatchString(u.Path) {
 		return "", errors.New("expected a canonical https://github.com issue or pull request URL")
 	}
-	d, err := g.call(ctx, "query($url:URI!){resource(url:$url){__typename ... on Issue{id} ... on PullRequest{id}}}", map[string]any{"url": in.URL})
+	query := "query($url:URI!){resource(url:$url){__typename ... on Issue{id} ... on PullRequest{id}}}"
+	if len(g.config.Repositories) > 0 {
+		parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+		if err = g.config.authorizeRepository(parts[0]+"/"+parts[1], true); err != nil {
+			return "", err
+		}
+		query = "query($url:URI!){resource(url:$url){" + githubProjectRepositoryContentIdentity + "}}"
+	}
+	d, err := g.call(ctx, query, map[string]any{"url": in.URL})
 	if err != nil {
 		return "", err
 	}
-	id := githubString(githubObject(d["resource"])["id"])
+	node := githubObject(d["resource"])
+	if len(g.config.Repositories) > 0 {
+		if err = g.authorizeProjectContent(node, true, false); err != nil {
+			return "", err
+		}
+	}
+	id := githubString(node["id"])
 	if !githubID(id) {
 		return "", errors.New("issue or pull request not found or accessible")
 	}
@@ -483,6 +549,9 @@ func githubProjectManageItem(ctx context.Context, c Config, in GitHubProjectMana
 	case "restore":
 		name, typ = "unarchiveProjectV2Item", "UnarchiveProjectV2ItemInput"
 	case "remove":
+		if len(c.GitHubProjects.Repositories) > 0 && !c.GitHubProjects.AllowDestructive {
+			return GitHubProjectOutput{}, githubFailure("permission_denied", "project item removal requires github_projects.allow_destructive when repository policy is configured")
+		}
 		name, typ = "deleteProjectV2Item", "DeleteProjectV2ItemInput"
 	case "move":
 		name, typ = "updateProjectV2ItemPosition", "UpdateProjectV2ItemPositionInput"
@@ -552,4 +621,23 @@ func githubProjectUpdate(ctx context.Context, c Config, in GitHubProjectUpdateIn
 	}
 	input["projectId"] = id
 	return g.mutate(ctx, "updateProjectV2", "UpdateProjectV2Input", "projectV2{"+githubProjectSummary+"}", input)
+}
+
+// A configured repository policy additionally constrains legacy project tools.
+// An empty repository list preserves the original project-only contract.
+const githubProjectRepositoryContentIdentity = "__typename ... on Issue{id repository{nameWithOwner}} ... on PullRequest{id repository{nameWithOwner}}"
+const githubProjectContentIdentity = githubProjectRepositoryContentIdentity + " ... on DraftIssue{id}"
+
+func (g githubProjectClient) authorizeProjectContent(content map[string]any, write, allowDraft bool) error {
+	switch githubString(content["__typename"]) {
+	case "DraftIssue":
+		if allowDraft && githubID(githubString(content["id"])) {
+			return nil
+		}
+	case "Issue", "PullRequest":
+		if githubID(githubString(content["id"])) {
+			return g.config.authorizeRepository(githubString(githubObject(content["repository"])["nameWithOwner"]), write)
+		}
+	}
+	return githubFailure("permission_denied", "project content is inaccessible or is not an authorized resource")
 }
